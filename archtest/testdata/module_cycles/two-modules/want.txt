@@ -1,0 +1,1 @@
+rule 5: modules depend on each other in a cycle: internal/modules/orders, internal/modules/billing

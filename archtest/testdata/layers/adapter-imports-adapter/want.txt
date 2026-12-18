@@ -1,0 +1,2 @@
+rule 1: adapter package imports adapter package
+rule 6: constructor internal/modules/orders/internal/adapter/payments.New is used

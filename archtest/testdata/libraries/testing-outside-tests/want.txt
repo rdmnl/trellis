@@ -1,0 +1,1 @@
+rule 15: imports testing outside test code

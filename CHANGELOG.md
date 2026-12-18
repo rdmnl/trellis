@@ -1,0 +1,95 @@
+# Changelog
+
+Each release of `scaffold` and `archtest` has its own section, newest first,
+headed by its tag. A section has up to four parts:
+
+- **Added**: new commands, capabilities and checks.
+- **Fixed**: what did not work as the guide says, and now does.
+- **Changed**: behaviour that differs, with nothing for you to do.
+- **Migrate by hand**: what to change in your own files after
+  `go tool scaffold sync`. Every breaking change has an entry here (see
+  [Versioning](README.md#versioning)).
+
+The first release of each module describes what it is and includes, rather
+than what changed.
+
+## scaffold/v0.24.0
+
+The initial public release of the scaffold: the generator that writes a Go
+service as a modular monolith of ports and adapters, and all of its wiring.
+`go tool scaffold docs` prints the guide for the version a project pins.
+
+### Added
+
+- **Project and structure**: `init` names the Go module and the binary and
+  writes the code every service shares; `module`, `adapter` (`httpapi`,
+  `store`, `objects`, `worker`, `cli`), `dep`, `event` and `subscribe`
+  create modules, their adapters, calls between modules and events. One
+  binary runs as `PROCESS=api|worker|all`.
+- **Data**: `enable postgres` keeps each module's data in its own
+  PostgreSQL schema, with pgx, goose migrations, sqlc and UUIDv7 IDs.
+  Background jobs and event inboxes run on River, fed by a transactional
+  outbox. `job` adds a background job (optionally periodic, with limits,
+  timeouts, uniqueness and delayed runs); `job-stats` gives a module a view
+  of every job queue; `postgres-image` and `postgres-extension` set the
+  test server's image and the extensions the service needs.
+- **Auth and tenancy**: `enable auth` verifies JWTs (tokens are issued
+  elsewhere), and every route says who may call it; `scope` and `scopes`
+  declare and list scopes. `enable tenancy <name>` keeps tenants apart in
+  the database, with `tenants` (the registry), per-tenant jobs, `tickets`
+  and `tenant-gate` for read-only tenants.
+- **Outside the service**: `enable storage` for an S3-compatible object
+  store; `gateway` for a port and adapter to an outside service, and
+  `standin` for a local stand-in of it; `enable sentry` to report logged
+  errors.
+- **HTTP and errors**: problem responses with stable codes and a generated
+  `api/errors.yaml`; paginated lists; `enable openapi` keeps OpenAPI 3.1
+  specs, checks request bodies against them and keeps them in step with the
+  routes.
+- **Observability and operation**: OpenTelemetry traces, metrics and logs
+  over OTLP, `log/slog` with request IDs, `GET /readyz`, graceful shutdown
+  and settings logged at start. Configuration is environment variables
+  only, all checked at startup; `setting` adds a module's own, and `env`
+  lists them all.
+- **Development**: `lint` runs golangci-lint with archtest's configuration;
+  `devcontainer` writes a dev container; `docs` prints the guide; `sync`
+  rewrites every file the scaffold owns; tests start their own PostgreSQL
+  and object store in Docker.
+- **Leaving**: `eject` makes a service stop depending on the scaffold and
+  on archtest, for good.
+- Prebuilt `scaffold` binaries for macOS, Linux and Windows (amd64 and
+  arm64), with checksums, are attached to the release.
+
+Requires `archtest/v0.6.0`.
+
+## archtest/v0.6.0
+
+The initial public release of archtest: the architecture checks of
+[`rules.md`](archtest/rules.md), the shared golangci-lint configuration and
+the linter's pinned version, as one Go module. A project runs every shared
+check with one `go test`; the scaffold sets this up in every project.
+
+### Added
+
+- **Architecture checks**: 23 rules, each checked by one tool.
+  - Layers and modules (rules 1 to 7): every package is in one layer and
+    imports point inward; every module has the same shape; modules reach
+    each other only through contracts and their own adapters, never in a
+    cycle; a contract can be served remotely (one `io.Reader` parameter and
+    one `io.ReadCloser` result are allowed as a stream); only a module's
+    assembly builds its services; a `cmd` package only starts the program.
+  - Libraries (rules 8 and 9): outside packages and I/O are used only where
+    a table allows.
+  - Process (rules 10 to 13): configuration is read only where allowed,
+    only `main` ends the process, no hidden global state, goroutines start
+    only where allowed.
+  - Tests and names (rules 15 to 17), Go module (rule 18) and restricted
+    code (rule 23).
+- **Lint** (rules 14 and 19 to 22): one shared golangci-lint configuration
+  at the pinned version (`golangci/VERSION`), checked to be the one in use,
+  with narrow, explained suppressions.
+- **Tables**: a project configures the checks only through `archtest.Tables`;
+  nothing is allowed by default, every entry says why, and stale entries
+  fail. A project may add stricter checks of its own on the same engine.
+- **Tools**: `tools/describe` prints every rule, list and table;
+  `tools/archcheck` runs the checks from outside, with tables as JSON.

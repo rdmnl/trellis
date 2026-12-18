@@ -1,0 +1,68 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestTenantGate: scaffold tenant-gate needs a registry and the API specs;
+// it gives the registry's contract ReadOnly, a stub and a failing test, and
+// the root asks it through the registry's assembly; when the registry moves,
+// the new one answers it too.
+func TestTenantGate(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(what string, err error, want string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want an error saying %q", what, err, want)
+		}
+	}
+	contains := func(name string, wants ...string) {
+		t.Helper()
+		src, err := os.ReadFile(name)
+		must(err)
+		for _, want := range wants {
+			if !strings.Contains(string(src), want) {
+				t.Errorf("%s lacks %q:\n%s", name, want, src)
+			}
+		}
+	}
+	refused("the gate without tenancy", p.enableTenantGate(), "enable tenancy")
+	must(p.enable("postgres"))
+	must(p.enable("auth"))
+	must(p.enableTenancy("workspace"))
+	must(p.newModule("docs"))
+	must(p.addAdapter("docs", "store"))
+	refused("the gate without a registry", p.enableTenantGate(), "scaffold tenants")
+	must(p.setTenantRegistry("docs"))
+	refused("the gate without the API specs", p.enableTenantGate(), "enable openapi")
+	must(p.enable("openapi"))
+	must(p.enableTenantGate())
+	refused("the gate twice", p.enableTenantGate(), "on already")
+
+	contains(p.moduleFile("docs", "docs.go"), "ReadOnly(ctx context.Context, id uuid.UUID) error")
+	contains(p.moduleFile("docs", "internal", "app", "readonly.go"), "func (s *Service) ReadOnly(ctx context.Context, id uuid.UUID) error")
+	contains(p.moduleFile("docs", "internal", "app", "readonly_test.go"), "t.Fatal(")
+	contains(p.moduleFile("docs", "assembly", "assembly_gen.go"), "func (m *Module) ReadOnly(ctx context.Context, id uuid.UUID) error")
+	contains(p.file("internal", "root", "modules_gen.go"), "built.readOnly = docsMod.ReadOnly")
+	contains(p.file("internal", "root", "platform_gen.go"), "openapi.OpenWhenReadOnly(apispec.Specs())", "a.GateWrites(readOnly, open)")
+	contains(p.file("api", "errors.yaml"), "  tenant_read_only:\n    status: 403\n")
+	goCmd(t, p.root, "build", "./...")
+
+	// Another registry answers the gate too.
+	must(p.newModule("accounts"))
+	must(p.addAdapter("accounts", "store"))
+	must(p.setTenantRegistry("accounts"))
+	contains(p.moduleFile("accounts", "accounts.go"), "ReadOnly(ctx context.Context, id uuid.UUID) error")
+	contains(p.moduleFile("accounts", "internal", "app", "readonly.go"), "func (s *Service) ReadOnly(")
+	contains(p.file("internal", "root", "modules_gen.go"), "built.readOnly = accountsMod.ReadOnly")
+	goCmd(t, p.root, "build", "./...")
+	checkRules(t, p.root)
+}

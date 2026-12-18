@@ -1,0 +1,37 @@
+# Git hooks: nothing is committed unformatted, untidy or failing lint, and
+# nothing is pushed (branch or tag) without every test passing. Once per
+# clone:
+#
+#   lefthook install
+#
+# The push runs the full suite, PostgreSQL and the object store in Docker
+# included (about 5 minutes); CI does not run it.
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: format
+      glob: "*.go"
+      exclude:
+        - "**/testdata/**"
+      run: gofmt -l {staged_files} | (! grep .)
+
+    - name: tidy
+      glob:
+        - "*.go"
+        - "**/go.mod"
+        - "**/go.sum"
+      run: make tidy-check
+
+    - name: lint archtest
+      glob: "archtest/**"
+      run: make lint-archtest
+
+    - name: lint scaffold
+      glob: "scaffold/**"
+      run: make lint-scaffold
+
+pre-push:
+  jobs:
+    - name: all tests
+      run: make test

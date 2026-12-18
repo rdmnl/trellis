@@ -1,0 +1,3 @@
+internal/modules/orders/internal/adapter/payments/nolint.go:6 nolintlint
+internal/modules/orders/internal/adapter/payments/nolint.go:7 nolintlint
+internal/modules/orders/internal/adapter/payments/nolint.go:8 nolintlint

@@ -1,0 +1,2 @@
+rule 1: no Layers pattern matches this package
+rule 2: package inside module internal/modules/orders is neither its contract

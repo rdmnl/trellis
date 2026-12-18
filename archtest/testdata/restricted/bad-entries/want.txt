@@ -1,0 +1,6 @@
+rule 23: Restricted entry "internal/kernel/money": not a declaration key
+rule 23: stale Restricted entry "internal/kernel/money": no such declaration
+rule 23: Restricted entry "internal/kernel/money.Nope": pattern "./x"
+rule 23: stale Restricted entry "internal/kernel/money.Nope": no such declaration
+rule tables: Restricted entry "internal/kernel/money.Gone" has no Why
+rule 23: stale Restricted entry "internal/kernel/money.Gone": no such declaration

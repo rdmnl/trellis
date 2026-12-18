@@ -1,0 +1,6 @@
+rule 8: Libraries entry "os" allows only test code
+rule 8: Libraries entry "example.com/conf" says Config: true and IO: false
+rule 8: Libraries entry "example.com/x": File "a/b.go" is not a file name pattern
+rule 8: stale Libraries entry "example.com/conf"
+rule 8: stale Libraries entry "example.com/x"
+rule 8: stale Libraries entry "os": its Tests pattern "internal/root" allows no import

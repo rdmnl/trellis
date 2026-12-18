@@ -1,0 +1,1 @@
+rule 3: a value of internal/modules/billing.Service, an interface of module internal/modules/billing's contract, is returned as app.Charger

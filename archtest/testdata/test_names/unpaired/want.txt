@@ -1,0 +1,6 @@
+rule 16: test file helpers_test.go is named after helpers.go
+rule 16: test file main_test.go is named after main.go
+rule 16: stale TestFiles entry "internal/root/root_test.go": the file does not exist
+rule 16: stale TestFiles entry "internal/modules/orders/internal/app/service_test.go": the file passes without it
+rule 16: stale TestFiles entry "internal/root/root.go": the file passes without it
+rule 16: TestFiles entry "internal/root/root.go" is not the path of a _test.go file

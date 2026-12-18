@@ -1,0 +1,5 @@
+internal/modules/orders/internal/adapter/payments/file.go:13 errorlint
+internal/modules/orders/internal/adapter/payments/file.go:17 errorlint
+internal/modules/orders/internal/adapter/payments/file.go:20 errcheck
+internal/modules/orders/internal/adapter/payments/file.go:21 errcheck
+internal/modules/orders/internal/adapter/payments/file.go:23 errorlint

@@ -1,0 +1,1 @@
+rule 2: exported method Module.Use takes contract type internal/modules/billing.Service

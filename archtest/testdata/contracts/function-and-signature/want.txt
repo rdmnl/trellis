@@ -1,0 +1,3 @@
+rule 4: contract declares function NewInvoice
+rule 4: contract declares method Total
+rule 4: method Lookup.Find: its first parameter is not a context.Context and its last result is not error

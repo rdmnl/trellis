@@ -1,0 +1,23 @@
+# How Arete works on this project. Change what you like: it is read as it is now.
+# Agents never change it. To tell them something in words, write a .arete file.
+
+# Names the tasks (TREL-12) and their branches.
+key: TREL
+
+# A command that must pass before a task is merged, like make check. A repository's
+# Lefthook hooks run first, if it has them. With neither, you merge each task yourself.
+# Arete asks you before it runs a new command.
+check: ""
+
+# The model an agent runs on, when not its own: a provider's from Settings, like
+# openrouter:qwen/qwen3-coder, or Claude's: opus, sonnet, haiku, or a full name.
+# { developer: opus, reviewer: sonnet }
+models: {}
+
+# Before a task is merged, the project's reviewer reviews its latest changes.
+# false: a task is merged once its checks pass.
+review: true
+
+# Tasks the orchestrator starts wait for you to approve them, in a plan card where it
+# was asked. false: they start at once.
+approve_plans: true

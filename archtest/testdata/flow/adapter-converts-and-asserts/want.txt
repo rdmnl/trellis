@@ -1,0 +1,2 @@
+rule 3: a value of internal/modules/billing.Service, an interface of module internal/modules/billing's contract, is type-asserted to fmt.Stringer
+rule 3: a value of internal/modules/billing.Service, an interface of module internal/modules/billing's contract, is passed as any

@@ -1,0 +1,1 @@
+rule 1: kernel type Cache fails the data test: money.Cache has the unexported field m

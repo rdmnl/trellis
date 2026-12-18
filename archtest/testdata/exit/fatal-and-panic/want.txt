@@ -1,0 +1,4 @@
+rule 11: calls panic in internal/modules/orders/internal/adapter/payments.mustKey, which no Panics entry names
+rule 11: uses log.Fatal, which ends the process, outside cmd
+rule 11: uses os.Exit, which ends the process, outside cmd
+rule 11: stale Panics entry "internal/root.Main": the declaration calls no panic

@@ -1,0 +1,11 @@
+rule 12: declares an init function
+rule 12: declares the package-level variable counter
+rule 12: changes the package-level variable internal/modules/orders/internal/domain.counter outside its declaration
+rule 12: changes net/http.DefaultClient, a package-level variable of an outside package, outside root and cmd
+rule 12: uses log/slog.SetDefault, which changes process-wide state, outside root and cmd
+rule 12: calls Handle on DefaultServeMux, a package-level variable of net/http, outside root and cmd
+rule 12: stale Globals entry "internal/modules/orders/internal/domain.ErrClosed": the variable needs no entry
+rule 12: declares the package-level variable ErrRefusedLate
+rule 12: declares the package-level variable ErrRefusedAgain
+rule 12: declares the package-level variable ErrLocal
+rule 12: declares the package-level variable greetingBytes

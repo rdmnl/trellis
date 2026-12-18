@@ -1,0 +1,4 @@
+rule 2: field Options.Handler receives behaviour: http.Handler is an interface
+rule 2: function NewWith, parameter 3 (opts) receives behaviour: assembly.Options.Handler is an interface
+rule 2: function NewWith, parameter 4 (hook) receives behaviour: func() is a func
+rule 8: imports net/http, but no In pattern of Libraries entry "net/http" matches internal/modules/orders/assembly

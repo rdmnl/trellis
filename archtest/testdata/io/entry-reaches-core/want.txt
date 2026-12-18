@@ -1,0 +1,4 @@
+rule 9: Libraries entry "os" has IO: true and the In pattern *
+rule 9: Libraries entry "net/http" has IO: true, and its In pattern "internal/modules/..." matches this domain package
+rule 9: Libraries entry "net/http" has IO: true, and its In pattern "internal/modules/..." matches this app package
+rule 9: Libraries entry "net/http" has IO: true, and its In pattern "internal/modules/..." matches this contract package

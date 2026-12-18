@@ -1,0 +1,3 @@
+rule 17: the package's import path ends in "util"
+rule 17: the package's import path ends in "helpers"
+rule 17: package clause "common" is a catch-all name

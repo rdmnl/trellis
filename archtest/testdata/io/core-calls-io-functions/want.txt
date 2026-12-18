@@ -1,0 +1,6 @@
+rule 9: app package uses fmt.Println, which does I/O
+rule 9: app package uses println, which does I/O
+rule 9: app package uses log/slog.Info, which does I/O
+rule 9: app package uses path/filepath.Abs, which does I/O
+rule 9: app package uses time.LoadLocation, which does I/O
+rule 9: app package uses (*text/template.Template).ParseFiles, which does I/O

@@ -1,0 +1,1 @@
+rule 18: the go directive 1.27 does not name an exact release and there is no toolchain directive

@@ -1,0 +1,2 @@
+rule 3: a value of payments.Fake is assigned as internal/modules/billing.Service
+rule 3: a value of *payments.Fake is returned as internal/modules/billing.Service

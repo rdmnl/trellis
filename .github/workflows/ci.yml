@@ -1,0 +1,47 @@
+name: ci
+
+# Format, tidy, lint and the archtest tests. The scaffold's full test suite
+# needs PostgreSQL and an object store in Docker, so it runs on the
+# developer's machine instead: lefthook's pre-push hook (make test).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # One Go for both modules: the scaffold's, which is never older than
+      # archtest's (a library's go line is the least Go its users need).
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: scaffold/go.mod
+          cache-dependency-path: |
+            archtest/go.sum
+            scaffold/go.sum
+
+      - name: Install golangci-lint
+        run: go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(cat archtest/golangci/VERSION)"
+
+      - name: Format and tidy
+        run: make fmt-check tidy-check
+
+      - name: Lint
+        run: make lint
+
+      - name: Test archtest
+        run: make test-archtest

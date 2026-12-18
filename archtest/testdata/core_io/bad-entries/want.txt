@@ -1,0 +1,7 @@
+rule 8: Libraries entry "strings" allows a computing standard library package
+rule 8: Libraries entry "net/http" says IO: false
+rule 8: Libraries entry "encoding/...": a standard library Path is always exact
+rule 8: stale Libraries entry "strings"
+rule 8: stale Libraries entry "encoding/..."
+rule 8: two Libraries entries have the Path "net/http" and disagree on IO, Config or File
+rule 8: stale Libraries entry "net/http": its In pattern

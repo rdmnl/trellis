@@ -1,0 +1,1 @@
+rule 7: package main outside cmd/

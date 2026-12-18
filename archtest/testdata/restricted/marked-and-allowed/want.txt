@@ -1,0 +1,6 @@
+rule 23: internal/modules/orders/internal/app.(*Service).Sweep references internal/kernel/tenant.All, which is restricted
+rule 23: internal/modules/orders/internal/app.(*Service).Unlock references internal/kernel/tenant.(*Guard).Open, which is restricted
+rule 23: internal/modules/orders/internal/adapter/httpapi.(*Handler).Other references internal/kernel/tenant.With, which is restricted
+rule 23: test code of internal/modules/orders/internal/adapter/httpapi references internal/kernel/tenant.With, which is restricted
+rule 23: stale Restricted entry "internal/kernel/tenant.Missing": no such declaration in the Go module
+rule 23: stale Restricted entry "internal/kernel/tenant.With": nothing its In pattern "internal/modules/billing/..." matches references it

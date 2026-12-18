@@ -1,0 +1,6 @@
+internal/modules/orders/internal/domain/format.go:4 gci
+internal/modules/orders/internal/domain/spacing.go:3 gci
+internal/modules/orders/internal/domain/format.go:9 ineffassign
+internal/modules/orders/internal/domain/format.go:11 govet
+internal/modules/orders/internal/domain/format.go:14 unused
+internal/modules/orders/internal/domain/fake.go:7 unused

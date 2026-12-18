@@ -1,0 +1,4 @@
+rule 18: replace example.com/other => ./third_party/other points to the Go module "example.com/wrong", not example.com/other
+rule 18: replace example.com/x => ./vendored/x points to a local path outside third_party/
+rule 18: replace example.com/gone => ./third_party/gone points to no Go module
+rule 18: replace example.com/up => ./third_party/../vendored/x points to a local path outside third_party/

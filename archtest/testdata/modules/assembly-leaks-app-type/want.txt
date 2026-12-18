@@ -1,0 +1,1 @@
+rule 2: exported method Module.Service mentions internal/modules/orders/internal/app.Service

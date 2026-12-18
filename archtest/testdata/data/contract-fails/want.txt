@@ -1,0 +1,16 @@
+rule 4: contract type Receipt fails the data test: billing.Receipt has the unexported field notify
+rule 4: contract type Handler fails the data test: billing.Handler is a func
+rule 4: contract type Stamp fails the data test: billing.Stamp gets MarshalBinary through an embedded field
+rule 4: contract type Index fails the data test
+rule 4: method Watcher.Watch: parameter 2 fails the data test
+rule 4: method Watcher.Watch: result 1 fails the data test
+rule 4: contract type Upload fails the data test: billing.Upload.Body is an interface
+rule 4: method Documents.Inside: parameter 2 fails the data test
+rule 4: method Documents.Many: parameter 2 fails the data test
+rule 4: method Documents.Rest: parameter 2 fails the data test
+rule 4: method Documents.Two: parameter 3 is a second io.Reader
+rule 4: method Documents.Closing: parameter 2 fails the data test
+rule 4: method Documents.Writing: parameter 2 fails the data test
+rule 4: method Documents.Open: result 1 fails the data test
+rule 4: method Documents.Pair: result 2 is a second io.ReadCloser
+rule 4: method Documents.Seeking: result 1 fails the data test

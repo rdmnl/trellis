@@ -1,0 +1,4 @@
+rule 15: imports testing outside test code
+rule 15: imports net/http/httptest outside test code
+rule 15: imports internal/kernel/money/moneytest, which is test code
+rule 15: Libraries entry "testing" allows a test package outside test code

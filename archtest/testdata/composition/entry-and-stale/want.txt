@@ -1,0 +1,2 @@
+rule 6: stale Constructors entry "internal/modules/orders/internal/app.NewGone": no such constructor
+rule 6: stale Constructors entry "internal/modules/orders/internal/adapter/payments.New": neither the constructor nor its struct type is used

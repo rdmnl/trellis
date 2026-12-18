@@ -1,0 +1,2 @@
+rule 21: .golangci.yml is a lint configuration of the repository's own
+rule 21: internal/root/.golangci.json is a lint configuration of the repository's own

@@ -1,0 +1,4 @@
+builds: internal/root/root_windows.go is in none of the listed builds (linux/amd64)
+builds: internal/root/tools.go is in none of the listed builds
+builds: internal/root/old.go is in none of the listed builds
+builds: internal/root/cgo.go is in none of the listed builds

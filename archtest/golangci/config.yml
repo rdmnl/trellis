@@ -1,0 +1,62 @@
+# The shared golangci-lint configuration (rules.md 14, 19, 20, 21, 22). Run
+# it with the version in VERSION, once per Builds entry, from the repository's
+# root:
+#
+#   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+#     golangci-lint run --config <archtest module dir>/golangci/config.yml
+#
+# A repository has no configuration of its own (rule 21); its only exception to
+# a lint rule is a //nolint:<linter> // why.
+version: "2"
+
+run:
+  relative-path-mode: gomod
+  tests: true
+
+linters:
+  # rule 20: errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - revive # rule 14: context-as-argument only
+    - containedctx # rule 14
+    - contextcheck # rule 14
+    - errorlint # rule 19
+    - nolintlint # rule 22
+  settings:
+    errcheck:
+      check-blank: true # rule 19: _ = f() drops the error
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+      allow-unused: false
+    revive:
+      rules:
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T,*testing.B,*testing.F,testing.TB"
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+  exclusions:
+    generated: strict
+
+issues:
+  # Show every finding; this changes what is printed, not what passes.
+  max-issues-per-linter: 0
+  max-same-issues: 0

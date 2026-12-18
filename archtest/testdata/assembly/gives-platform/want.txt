@@ -1,0 +1,4 @@
+rule 2: function WithBus gives internal/platform/bus.Bus, a platform type
+rule 2: field Parts.Bus gives internal/platform/bus.Bus, a platform type
+rule 2: Run of the assembly internal/modules/orders/assembly is passed as internal/platform/bus.Func, a platform type
+rule 2: type Pub implements internal/platform/bus.Publisher

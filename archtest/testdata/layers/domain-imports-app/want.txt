@@ -1,0 +1,2 @@
+rule 1: domain package imports app package
+rule 6: constructor internal/modules/orders/internal/app.New is used

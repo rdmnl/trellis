@@ -1,0 +1,3 @@
+rule 18: the go directive is 1.24.0; it is at least 1.25
+rule 18: replace example.com/acme => ./acme-src points to a local path
+rule 18: go mod tidy -diff reports changes

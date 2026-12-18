@@ -1,0 +1,157 @@
+package main
+
+import (
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestAFailedCommandChangesNothing: a command that is refused, or that the
+// network fails, leaves the project as it was, so the next one works.
+func TestAFailedCommandChangesNothing(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(what, want string, args ...string) {
+		t.Helper()
+		before := snapshot(t, p.root)
+		err := p.atomically(func() error { return p.command(args[0], args[1:], false) })
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want an error with %q", what, err, want)
+		}
+		if after := snapshot(t, p.root); !maps.Equal(before, after) {
+			for name := range after {
+				if before[name] != after[name] {
+					t.Errorf("%s: %s is not as it was", what, name)
+				}
+			}
+			for name := range before {
+				if _, ok := after[name]; !ok {
+					t.Errorf("%s: %s is gone", what, name)
+				}
+			}
+		}
+		if len(p.changes) > 0 {
+			t.Errorf("%s: reports changes it took back: %q", what, p.changes)
+		}
+	}
+	must(p.newModule("orders"))
+
+	// With no network and nothing downloaded, no capability can be had.
+	restore := map[string]string{}
+	for k, v := range map[string]string{"GOPROXY": "off", "GOFLAGS": "-modcacherw", "GOMODCACHE": t.TempDir()} {
+		restore[k] = os.Getenv(k)
+		must(os.Setenv(k, v))
+	}
+	for _, c := range []string{"postgres", "auth", "storage", "sentry", "openapi"} {
+		p.changes = nil
+		refused("enable "+c+" with no network", "go ", "enable", c)
+		if exists(p.file("internal", "platform", c)) {
+			t.Errorf("%s counts as enabled after it failed", c)
+		}
+	}
+	for k, v := range restore {
+		if v == "" {
+			must(os.Unsetenv(k))
+		} else {
+			must(os.Setenv(k, v))
+		}
+	}
+	must(p.enable("postgres"))
+
+	p.changes = nil
+	refused("a gateway named as a port", "its port would be Limits", "gateway", "orders", "limits")
+	must(p.addSetting("orders", "SweepEvery", "time.Duration", "1h", true))
+	p.changes = nil
+	refused("a job whose interval a setting reads", "SWEEP_EVERY", "job", "orders", "Sweep", "2h")
+	must(os.WriteFile(p.moduleFile("orders", "extra.go"), []byte("package orders\n\n// Placed is when.\nconst Placed = 1\n"), 0o644))
+	for what, args := range map[string][]string{
+		"a job named as a port":                {"job", "orders", "Store"},
+		"a job named as a generated port":      {"job", "orders", "Tx"},
+		"an event named as the Service":        {"event", "orders", "Service"},
+		"an event the contract has, otherwise": {"event", "orders", "Placed"},
+		"a module the go command ignores":      {"module", "vendor"},
+		"a module of the database's schema":    {"module", "public"},
+	} {
+		refused(what, "name", args...)
+	}
+	must(p.newModule("shipping"))
+	goCmd(t, p.root, "build", "./...")
+}
+
+// TestShellValue: a shell that sources the env file reads each value whole.
+func TestShellValue(t *testing.T) {
+	for _, v := range []string{"", "1h30m", "https://example.com/a?b=c&d", "/tmp/mail box", `it's "$HOME" \ #1`, "a,b", "*"} {
+		file := filepath.Join(t.TempDir(), "env")
+		if err := os.WriteFile(file, []byte("X="+shellValue(v)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("sh", "-c", `. "$1"; printf %s "$X"`, "sh", file).CombinedOutput()
+		if err != nil || string(out) != v {
+			t.Errorf("X=%s is read as %q, %v; want %q", shellValue(v), out, err, v)
+		}
+	}
+	if got := shellValue("1h30m"); got != "1h30m" {
+		t.Errorf("a plain value is quoted: %s", got)
+	}
+}
+
+// TestTenantWords: the words a business has for a tenant are taken, those
+// the platform's code would hide are not.
+func TestTenantWords(t *testing.T) {
+	used, err := overlayNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"workspace", "org", "organization", "team", "group", "account", "company", "customer", "project", "site", "store", "shop", "space", "tenant"} {
+		if used[w] {
+			t.Errorf("%s would be refused as a tenant's word", w)
+		}
+	}
+	for _, w := range []string{"claims", "id", "ctx"} {
+		if !used[w] {
+			t.Errorf("%s is not refused, and hides the package", w)
+		}
+	}
+}
+
+// TestSQLCode: comments and the text of strings are no SQL; a body in
+// dollar quotes is.
+func TestSQLCode(t *testing.T) {
+	for src, want := range map[string]string{
+		"a -- b\nc":                     "a \nc",
+		"a /* b /* c */ d */ e":         "a   e",
+		"x = 'see -- the outbox' AND y": "x = '' AND y",
+		`x = 'it''s' || E'a\'b' || z`:   "x = '' || E'' || z",
+		`"it's" + 'b'`:                  `"it's" + ''`,
+		"$$ SELECT 1 $$":                "$$ SELECT 1 $$",
+		"'open":                         "''",
+		`"open`:                         `"open`,
+	} {
+		if got := string(sqlCode([]byte(src), true)); got != want {
+			t.Errorf("sqlCode(%q) = %q, want %q", src, got, want)
+		}
+	}
+	for code, want := range map[string]bool{
+		"SELECT orders.id FROM invoices AS orders":                        true,
+		"SELECT orders.id FROM invoices orders WHERE true":                true,
+		"WITH orders AS (SELECT 1) SELECT orders.x FROM orders":           true,
+		"SELECT id FROM orders.orders":                                    false,
+		"SELECT a FROM b JOIN orders.lines ON true":                       false,
+		"INSERT INTO mine SELECT id FROM orders.orders WHERE paid":        false,
+		"SELECT x FROM a, orders.b":                                       false,
+		"UPDATE invoices orders SET paid = true WHERE orders.id = 1":      true,
+		"DELETE FROM a USING orders.b WHERE a.id = 1 AND b.name = 'x as'": false,
+	} {
+		if got := sqlAlias([]byte(code), "orders"); got != want {
+			t.Errorf("sqlAlias(%q) = %t, want %t", code, got, want)
+		}
+	}
+}

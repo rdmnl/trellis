@@ -1,0 +1,4 @@
+rule 8: imports net/http in serve.go, but Libraries entry "net/http" allows it here only in files named "*_http.go"
+rule 8: imports net/http in handler.go, but Libraries entry "net/http" allows it here only in files named "*_http.go"
+rule 8: stale Libraries entry "net/http": its Tests pattern "test/..." allows no import
+rule 8: stale Libraries entry "net/http": its In pattern "internal/modules/*/internal/adapter/..." allows no import

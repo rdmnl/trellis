@@ -1,0 +1,1 @@
+rule 3: root package uses internal/modules/billing.Service.Charge

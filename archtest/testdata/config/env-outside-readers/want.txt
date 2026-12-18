@@ -1,0 +1,3 @@
+rule 10: reads configuration (os.Getenv) outside the packages ConfigReaders names
+rule 10: stale ConfigReaders entry "internal/kernel/money"
+rule 8: stale Libraries entry "net/http": its In pattern "internal/root" allows no import

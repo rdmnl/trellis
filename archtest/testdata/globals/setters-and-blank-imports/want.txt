@@ -1,0 +1,1 @@
+rule 12: stale Setters entry "log/slog.SetLogLoggerLevel": it is used in no package its In pattern "internal/kernel/..." matches

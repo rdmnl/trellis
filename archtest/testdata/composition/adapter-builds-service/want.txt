@@ -1,0 +1,2 @@
+rule 6: constructor internal/modules/orders/internal/app.New is used outside
+rule 6: internal/modules/orders/internal/app.Service, which constructor internal/modules/orders/internal/app.New builds, is built outside

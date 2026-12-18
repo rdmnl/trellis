@@ -1,0 +1,13 @@
+# Built binaries
+/scaffold/scaffold
+/dist/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local Go workspaces
+go.work
+go.work.sum

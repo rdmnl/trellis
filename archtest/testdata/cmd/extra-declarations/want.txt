@@ -1,0 +1,4 @@
+rule 7: main.go declares constant name
+rule 7: main.go declares variable version
+rule 7: main.go declares function helper
+rule 7: cmd/app holds flags.go

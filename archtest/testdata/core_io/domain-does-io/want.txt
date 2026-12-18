@@ -1,0 +1,2 @@
+rule 9: domain package imports os, a standard library I/O package
+rule 9: domain package imports unsafe without a Libraries entry

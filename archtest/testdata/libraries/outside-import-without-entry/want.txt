@@ -1,0 +1,3 @@
+rule 8: imports example.com/acme/sdk, but no In pattern of Libraries entry "example.com/acme/sdk" matches internal/modules/orders/internal/adapter/payments
+rule 8: imports example.com/acme/util, which no Libraries entry allows
+rule 8: stale Libraries entry "example.com/acme/sdk": its In pattern "internal/modules/billing/internal/adapter/..." allows no import

@@ -1,0 +1,1 @@
+rule 3: app package of module internal/modules/orders uses internal/modules/billing.Service.Charge
