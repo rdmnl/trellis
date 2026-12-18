@@ -11,7 +11,9 @@ import (
 var lintConfigNames = setOf(".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json")
 
 // checkLintConfig is rule 21: no lint configuration of its own anywhere in the
-// Go module (nested Go modules and .git aside). It runs once per Go module.
+// Go module (nested Go modules, .git and the top-level vendor/ aside: vendored
+// libraries carry configurations the project cannot change). A directory merely
+// named vendor deeper down is still checked. It runs once per Go module.
 func checkLintConfig(root string) ([]Violation, error) {
 	var vs []Violation
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -22,7 +24,7 @@ func checkLintConfig(root string) ([]Violation, error) {
 			if p == root {
 				return nil
 			}
-			if d.Name() == ".git" {
+			if d.Name() == ".git" || p == filepath.Join(root, "vendor") {
 				return filepath.SkipDir
 			}
 			if _, err := os.Stat(filepath.Join(p, "go.mod")); err == nil {
