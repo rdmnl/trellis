@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+
+	"github.com/rdmnl/trellis/archtest/engine"
 )
 
 // contractIface reports whether t is an interface type declared in a
@@ -62,8 +64,61 @@ func checkFlow(r *Repo, t Tables, asg map[string]assignment) []Violation {
 						Fix: "do not implement another module's contract interface; to tell other modules something, publish an event on the platform event bus"})
 				}
 			})
+			vs = append(vs, instanceFlow(r, t, asg, p, pmod, f)...)
 		}
 	}
+	return vs
+}
+
+// instanceFlow is rule 3 (value flow) for generics: outside module M, an
+// interface type declared in M's contract is never a type argument of a
+// generic function or type declared in the Go module outside M. The
+// generic's body sees its values as a type parameter, another type, and can
+// call M's methods through its own constraint, where rule 3's references do
+// not reach. Outside generics (slices, sync/atomic) are left alone: they
+// cannot be one of the repository's ports.
+func instanceFlow(r *Repo, t Tables, asg map[string]assignment, p *Package, pmod int, f *File) []Violation {
+	var vs []Violation
+	ast.Inspect(f.AST, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		inst, ok := f.Info.Instances[id]
+		if !ok {
+			return true
+		}
+		generic := f.Info.Uses[id]
+		if generic == nil || generic.Pkg() == nil {
+			return true
+		}
+		var tparams *types.TypeParamList
+		switch g := generic.Type().(type) {
+		case *types.Signature:
+			tparams = g.TypeParams()
+		case *types.Named:
+			tparams = g.TypeParams()
+		}
+		for i := 0; i < inst.TypeArgs.Len(); i++ {
+			mod, n, ok := contractIface(r, asg, inst.TypeArgs.At(i))
+			if !ok || mod == pmod {
+				continue
+			}
+			lp := r.Local(generic.Pkg().Path())
+			if lp == nil || engine.Under(lp.Rel, t.Modules[mod].Dir) {
+				continue // an outside generic, or module M's own
+			}
+			param := "a type parameter"
+			if tparams != nil && i < tparams.Len() {
+				param = "its type parameter " + tparams.At(i).Obj().Name()
+			}
+			vs = append(vs, Violation{Rule: "3", Check: "module_imports", Pkg: p.Rel, Pos: r.Pos(id.Pos()),
+				Msg: fmt.Sprintf("%s, an interface of module %s's contract, instantiates %s of %s, which sees its values as another type",
+					typeName(r, n), t.Modules[mod].Dir, param, r.Rel(generic.Pkg().Path())+"."+generic.Name()),
+				Fix: "outside its module, a contract interface is only forwarded as itself: hand it to the adapter that calls it, never pass it to a generic as a type argument"})
+		}
+		return true
+	})
 	return vs
 }
 

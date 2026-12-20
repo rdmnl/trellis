@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"os"
@@ -48,9 +49,14 @@ type Package struct {
 
 // File is one source File, with the typed syntax of the variant it came from.
 type File struct {
-	Pkg       *Package
-	Name      string // absolute
-	AST       *ast.File
+	Pkg  *Package
+	Name string // absolute: the file of GoFiles, as written
+	AST  *ast.File
+	// Source is the file as written, for its imports, comments and header:
+	// AST itself, except for a file that imports "C", whose AST is cgo's
+	// rewrite of it (no import "C", imports of its own, positions mapped
+	// back to Name by //line directives).
+	Source    *ast.File
 	Info      *types.Info
 	Test      bool // a _test.go file
 	Generated bool
@@ -59,7 +65,7 @@ type File struct {
 
 func (f *File) ImportPaths() []ImportSpec {
 	var out []ImportSpec
-	for _, is := range f.AST.Imports {
+	for _, is := range f.Source.Imports {
 		p, err := strconv.Unquote(is.Path.Value)
 		if err != nil {
 			continue
@@ -191,8 +197,12 @@ func Load(root string, b Build) (*Repo, error) {
 			if i >= len(lp.CompiledGoFiles) {
 				break
 			}
-			name := lp.CompiledGoFiles[i]
-			if !goFiles[name] || seen[name] { // cgo output, or already read
+			name, src, err := r.sourceOf(lp.CompiledGoFiles[i], syn, goFiles)
+			if err != nil {
+				loadErrs = append(loadErrs, err.Error())
+				continue
+			}
+			if name == "" || seen[name] { // cgo's own output, or already read
 				continue
 			}
 			seen[name] = true
@@ -200,9 +210,10 @@ func Load(root string, b Build) (*Repo, error) {
 				Pkg:       p,
 				Name:      name,
 				AST:       syn,
+				Source:    src,
 				Info:      lp.TypesInfo,
 				Test:      strings.HasSuffix(name, "_test.go"),
-				Generated: ast.IsGenerated(syn),
+				Generated: ast.IsGenerated(src),
 				Imports:   lp.Imports,
 			}
 			p.Files = append(p.Files, f)
@@ -230,6 +241,29 @@ func Load(root string, b Build) (*Repo, error) {
 		}
 	}
 	return r, nil
+}
+
+// sourceOf maps a file of CompiledGoFiles, and its typed syntax, to the file
+// of GoFiles it was compiled from, and returns that file as written. A file
+// of GoFiles is itself. With cgo, a file that imports "C" is compiled from
+// cgo's rewrite of it, in the build cache: its package clause maps back to
+// the hand-written file through cgo's //line directives, and the hand-written
+// file is parsed again so that its imports (import "C" among them) and
+// header are read as written. cgo's other output maps to no file of GoFiles:
+// its name is "".
+func (r *Repo) sourceOf(compiled string, syn *ast.File, goFiles map[string]bool) (string, *ast.File, error) {
+	if goFiles[compiled] {
+		return compiled, syn, nil
+	}
+	name := r.Fset.PositionFor(syn.Package, true).Filename
+	if !goFiles[name] {
+		return "", nil, nil
+	}
+	src, err := parser.ParseFile(r.Fset, name, nil, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return name, src, nil
 }
 
 // Rel is the package path relative to the Go module root.
@@ -273,6 +307,26 @@ func (r *Repo) Pos(p token.Pos) string {
 
 // Local returns the package of the Go module at import path p, or nil.
 func (r *Repo) Local(p string) *Package { return r.ByPath[p] }
+
+// Unloaded reports whether f imports, at import path p, a package of this
+// Go module that ./... does not load: one under a testdata directory or a
+// directory whose name starts with _ or . (the go command leaves those out
+// of ./... but builds them when imported). No check sees such a package's
+// code, so it is neither local nor outside. A nested Go module is outside,
+// whatever its path.
+func (r *Repo) Unloaded(f *File, p string) bool {
+	if r.ByPath[p] != nil {
+		return false
+	}
+	ip := f.Imports[p]
+	if ip == nil {
+		return false
+	}
+	if ip.Module != nil {
+		return ip.Module.Path == r.ModPath
+	}
+	return p == r.ModPath || strings.HasPrefix(p, r.ModPath+"/")
+}
 
 func (r *Repo) SortedPkgs() []*Package {
 	out := make([]*Package, 0, len(r.Pkgs))

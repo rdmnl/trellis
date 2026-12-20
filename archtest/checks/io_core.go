@@ -81,7 +81,7 @@ func checkCoreIO(r *Repo, t Tables, asg map[string]assignment, _ *usage) []Viola
 		core := layered && !p.TestCode && isCore(t, p, a)
 		for _, f := range p.Files {
 			for _, is := range f.ImportPaths() {
-				if r.Local(is.Path) != nil {
+				if r.Local(is.Path) != nil || r.Unloaded(f, is.Path) { // rule 8 reports an unloaded one
 					continue
 				}
 				idx := applies(t, is.Path)

@@ -19,7 +19,7 @@ func trustGenerated(r *Repo, t Tables, u *usage) []Violation {
 			if !f.Generated {
 				continue
 			}
-			name := generatorName(f.AST)
+			name := generatorName(f.Source)
 			trusted := false
 			for i, g := range t.Generators {
 				if g.Name != name || name == "" {

@@ -1,0 +1,2 @@
+rule 3: internal/modules/billing.Service, an interface of module internal/modules/billing's contract, instantiates its type parameter T of internal/modules/orders/internal/app.Direct
+rule 3: internal/modules/billing.Service, an interface of module internal/modules/billing's contract, instantiates its type parameter T of internal/modules/orders/internal/app.Box

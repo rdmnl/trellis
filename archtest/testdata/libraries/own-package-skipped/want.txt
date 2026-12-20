@@ -1,0 +1,3 @@
+rule 8: imports example.com/fx/internal/kernel/money/_old, a package of this Go module that ./... does not load
+rule 8: imports example.com/fx/internal/kernel/money/testdata/evil, a package of this Go module that ./... does not load
+rule 8: Libraries entry "example.com/fx/internal/kernel/money/testdata/evil" names a package of this Go module that ./... does not load

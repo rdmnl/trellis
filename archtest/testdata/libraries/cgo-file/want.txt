@@ -1,0 +1,9 @@
+rule 8: imports C, which no Libraries entry allows
+rule 9: domain package imports cgo's C, which is I/O
+rule 9: domain package imports os, a standard library I/O package
+rule 10: reads configuration (os.Getenv) outside the packages ConfigReaders names
+rule 11: uses os.Exit, which ends the process, outside cmd
+rule 12: declares an init function
+rule 12: declares the package-level variable counter
+rule 12: changes the package-level variable internal/modules/orders/internal/domain.counter outside its declaration
+rule 13: starts a goroutine (a go statement) in internal/modules/orders/internal/domain.Twice

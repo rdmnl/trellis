@@ -85,7 +85,7 @@ func checkProcess(r *Repo, t Tables, asg map[string]assignment, u *usage) []Viol
 
 			// Imports: flag, Config: true libraries, blank imports.
 			for _, is := range f.ImportPaths() {
-				if r.Local(is.Path) != nil {
+				if r.Local(is.Path) != nil || r.Unloaded(f, is.Path) {
 					continue
 				}
 				if is.Path == "flag" {
@@ -94,12 +94,12 @@ func checkProcess(r *Repo, t Tables, asg map[string]assignment, u *usage) []Viol
 					config(is.Pos, "imports "+is.Path+", a Config: true library")
 				}
 			}
-			for _, spec := range f.AST.Imports {
+			for _, spec := range f.Source.Imports {
 				if spec.Name == nil || spec.Name.Name != "_" {
 					continue
 				}
 				path := strings.Trim(spec.Path.Value, `"`)
-				if r.Local(path) != nil || path == "embed" || privileged {
+				if r.Local(path) != nil || r.Unloaded(f, path) || path == "embed" || privileged {
 					continue
 				}
 				if !setterAllows(t, u, path, p.Rel) {
@@ -109,7 +109,7 @@ func checkProcess(r *Repo, t Tables, asg map[string]assignment, u *usage) []Viol
 			}
 
 			// Declarations: init, package-level variables, linkname.
-			for _, cg := range f.AST.Comments {
+			for _, cg := range f.Source.Comments {
 				for _, c := range cg.List {
 					if strings.HasPrefix(c.Text, "//go:linkname") {
 						report("12", "globals", c.Pos(), "has a //go:linkname directive", "use the package's API; linkname reaches into another package's state")

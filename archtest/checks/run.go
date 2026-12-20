@@ -5,7 +5,9 @@ package checks
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"sync"
 
 	"github.com/rdmnl/trellis/archtest/engine"
 )
@@ -27,25 +29,30 @@ func Check(root string, tables Tables, own ...engine.Check) ([]Violation, error)
 	if err != nil {
 		return nil, err
 	}
+	usage.modPath = modPath
 	var all []Violation
 	all = append(all, validateTables(tables)...)
 	all = append(all, validateTestCode(modPath, tables)...)
-	for _, b := range builds {
-		r, err := engine.Load(root, b)
-		if err != nil {
-			return nil, err
+	all = append(all, validateUnloadedEntries(modPath, tables)...)
+	loads, gomod, wait := loadBuilds(root, builds)
+	defer wait()
+	for i := range builds {
+		l := <-loads[i]
+		if l.err != nil {
+			return nil, l.err
 		}
+		r := l.repo
 		all = append(all, checkBuild(r, tables, usage)...)
 		r.Tables = tables
 		for _, c := range own {
 			all = append(all, c(r)...)
 		}
 	}
-	gomod, err := checkGoMod(root)
-	if err != nil {
-		return nil, err
+	g := <-gomod
+	if g.err != nil {
+		return nil, g.err
 	}
-	all = append(all, gomod...)
+	all = append(all, g.vs...)
 	cover, err := checkBuilds(root, builds)
 	if err != nil {
 		return nil, err
@@ -58,6 +65,43 @@ func Check(root string, tables Tables, own ...engine.Check) ([]Violation, error)
 	all = append(all, lint...)
 	all = append(all, usage.stale(tables)...)
 	return finish(all), nil
+}
+
+type loaded struct {
+	repo *Repo
+	err  error
+}
+
+type goModResult struct {
+	vs  []Violation
+	err error
+}
+
+// loadBuilds loads the Go module once per build, at most GOMAXPROCS builds
+// at a time, and checks go.mod (rule 18, which runs go mod tidy -diff)
+// alongside. Each build's Repo arrives on its own channel, so the checks run
+// on the builds in the order the Builds table lists them, and a build is
+// let go as soon as it has been checked. wait returns once every load is
+// over, so that none outlives Check.
+func loadBuilds(root string, builds []Build) ([]chan loaded, chan goModResult, func()) {
+	var wg sync.WaitGroup
+	gomod := make(chan goModResult, 1)
+	wg.Go(func() {
+		vs, err := checkGoMod(root)
+		gomod <- goModResult{vs, err}
+	})
+	limit := make(chan struct{}, max(1, min(runtime.GOMAXPROCS(0), len(builds))))
+	loads := make([]chan loaded, len(builds))
+	for i, b := range builds {
+		loads[i] = make(chan loaded, 1)
+		wg.Go(func() {
+			limit <- struct{}{}
+			defer func() { <-limit }()
+			r, err := engine.Load(root, b)
+			loads[i] <- loaded{r, err}
+		})
+	}
+	return loads, gomod, wg.Wait
 }
 
 // checkBuild runs every shared check that looks at one build.
@@ -142,9 +186,11 @@ func finish(vs []Violation) []Violation {
 // stale entries fail.
 type usage struct {
 	root     string          // the Go module's root
+	modPath  string          // the Go module's path
 	layers   []bool          // per Layers entry: matched a package that is not test code
 	libs     [][]bool        // per Libraries entry, per In pattern: allowed an import
 	libTests [][]bool        // per Libraries entry, per Tests pattern: allowed an import
+	libsBad  []bool          // per Libraries entry: applies to a package ./... does not load (wrong, not stale)
 	ctors    []bool          // per Constructors entry: allowed a use rule 6 would refuse
 	ctorKeys map[string]bool // every constructor's declaration key, in any build
 
@@ -167,8 +213,8 @@ type usage struct {
 
 func newUsage(t Tables) *usage {
 	u := &usage{layers: make([]bool, len(t.Layers)), libs: make([][]bool, len(t.Libraries)),
-		libTests: make([][]bool, len(t.Libraries)),
-		ctors:    make([]bool, len(t.Constructors)), ctorKeys: map[string]bool{}}
+		libTests: make([][]bool, len(t.Libraries)), libsBad: make([]bool, len(t.Libraries)),
+		ctors: make([]bool, len(t.Constructors)), ctorKeys: map[string]bool{}}
 	for i, l := range t.Libraries {
 		u.libs[i] = make([]bool, len(l.In))
 		u.libTests[i] = make([]bool, len(l.Tests))
@@ -225,6 +271,9 @@ func (u *usage) stale(t Tables) []Violation {
 	vs = append(vs, u.staleRestricted(t)...)
 	for i, pats := range u.libs {
 		l := t.Libraries[i]
+		if u.libsBad[i] || unloadedPath(u.modPath, l.Path) {
+			continue // reported as wrong instead
+		}
 		for j, used := range pats {
 			if !used {
 				vs = append(vs, Violation{Rule: "8", Check: "libraries",

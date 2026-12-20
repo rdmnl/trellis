@@ -3,7 +3,9 @@ package archtest
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -159,12 +161,43 @@ var fixtureTables = map[string]func(t *Tables){
 			{Path: "internal/root/root.go", Why: "w"},
 		}
 	},
+	"libraries/cgo-file": withHostCgo,
+	"libraries/own-package-skipped": func(t *Tables) {
+		t.Libraries = append(t.Libraries, Library{Path: "example.com/fx/internal/kernel/money/testdata/evil", In: []string{"internal/modules/orders/internal/domain"}, Why: "w"})
+	},
 	"builds/listed-build-covers": func(t *Tables) {
 		t.Builds = []Build{
 			{GOOS: "linux", GOARCH: "amd64", Why: "production"},
 			{GOOS: "windows", GOARCH: "amd64", Why: "developers' machines"},
 		}
 	},
+}
+
+// withHostCgo checks a fixture in one build, with cgo, for the host's GOOS
+// and GOARCH, the one cgo build every host with a C compiler can load.
+func withHostCgo(t *Tables) {
+	t.Builds = []Build{{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, CGO: true, Why: "cgo files are checked"}}
+}
+
+// skipWithoutCC skips a fixture whose tables list a cgo build when the host
+// has no C compiler to load it with.
+func skipWithoutCC(t *testing.T, tables Tables) {
+	t.Helper()
+	cgo := false
+	for _, b := range tables.Builds {
+		cgo = cgo || b.CGO
+	}
+	if !cgo {
+		return
+	}
+	out, err := exec.Command("go", "env", "CC").Output()
+	cc := strings.Fields(strings.TrimSpace(string(out)))
+	if err != nil || len(cc) == 0 {
+		t.Skip("no C compiler: go env CC names none")
+	}
+	if _, err := exec.LookPath(cc[0]); err != nil {
+		t.Skipf("no C compiler: %s is not on PATH", cc[0])
+	}
 }
 
 // fixtureEnv is how every fixture is loaded: outside modules only from
@@ -235,6 +268,7 @@ func TestFixtures(t *testing.T) {
 			if change := fixtureTables[dir]; change != nil {
 				change(&tables)
 			}
+			skipWithoutCC(t, tables)
 			want := readWant(t, dir)
 			vs, err := Check(filepath.Join("testdata", filepath.FromSlash(dir)), tables)
 			if err != nil {
@@ -264,6 +298,27 @@ func TestFixtures(t *testing.T) {
 	for dir := range fixtureTables {
 		if !seen[dir] {
 			t.Errorf("fixtureTables names %s, which is not a fixture under testdata", dir)
+		}
+	}
+}
+
+// A file that imports "C" is compiled from cgo's rewrite of it, in the build
+// cache; its findings are reported at the file as written.
+func TestCgoFilePositions(t *testing.T) {
+	fixtureEnv(t)
+	tables := baseTables()
+	withHostCgo(&tables)
+	skipWithoutCC(t, tables)
+	vs, err := Check(filepath.Join("testdata", "libraries", "cgo-file"), tables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) == 0 {
+		t.Fatal("no violations: the cgo files were not checked")
+	}
+	for _, v := range vs {
+		if !strings.HasSuffix(strings.SplitN(v.Pos, ":", 2)[0], "/native.go") {
+			t.Errorf("finding not at the hand-written cgo file:\n%s", v)
 		}
 	}
 }

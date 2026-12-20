@@ -83,7 +83,11 @@ Every rule uses these words in exactly this sense.
 - **Go module.** One `go.mod`. The checks run once per Go module with
   `GOWORK=off`. A nested Go module is not part of it and runs its own checks.
   Code of any other Go module, the standard library, a `replace`d module and a
-  `go.work` sibling included, is **outside**.
+  `go.work` sibling included, is **outside**. A package of the Go module that
+  `./...` does not load, one in any `testdata/` or in a directory whose name
+  starts with `_` or `.`, is neither in it nor outside: no check sees its
+  code, so importing one fails (archtest `libraries`), and no `Libraries`
+  entry allows it.
 - **Module.** A vertical slice of a service, listed in the `Modules` table by
   its directory (rule 2).
 - **Contract.** A module's contract package (rule 2), the only package of a
@@ -294,7 +298,10 @@ declared in M's contract is assigned, passed, returned, sent and stored only as
 a value of that same type (`types.Identical`, against a parameter's type after
 instantiation) or of another interface type declared in M's contract, and is
 never converted, explicitly or implicitly, type-asserted or type-switched to
-any other type; comparing it with, or setting it to, `nil` is allowed. So no
+any other type; comparing it with, or setting it to, `nil` is allowed. An
+interface type declared in M's contract is never a type argument, written or
+inferred, of a generic function or type declared in the Go module outside M
+(generics of the standard library or other Go modules may take it). So no
 adapter hands B's interface to its `app` as one of A's ports: it forwards.
 
 In A's assembly, an expression whose type is an interface type declared in
@@ -417,7 +424,10 @@ classified: needs a newer archtest". The built-in entry allows anywhere every
 computing package except `unsafe` and rule 15's packages; allows in test code
 every standard library package except `unsafe`; and allows the archtest module
 in test code of `internal/archtest`. Every import counts, blank (`_`) and dot
-imports included; `unsafe` and cgo's `C` need entries.
+imports included; `unsafe` and cgo's `C` need entries. An import of a package
+of the Go module that `./...` does not load (Definitions, Go module) fails, in
+test code too; a `Libraries` entry whose `Path` names one, or that would apply
+to such an import, fails.
 
 | Field | Meaning |
 |---|---|

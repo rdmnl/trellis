@@ -50,6 +50,10 @@ func checkLibraries(r *Repo, t Tables, asg map[string]assignment, u *usage) []Vi
 				if r.Local(is.Path) != nil {
 					continue
 				}
+				if r.Unloaded(f, is.Path) {
+					vs = append(vs, unloadedImport(r, t, u, p, is)...)
+					continue
+				}
 				if isStd(is.Path) {
 					if _, ok := stdlib.Classified(is.Path); !ok {
 						if coreFile := core && !f.Test; !coreFile { // in the core, rule 9 (core imports) reports it
@@ -118,6 +122,56 @@ func checkLibraries(r *Repo, t Tables, asg map[string]assignment, u *usage) []Vi
 		}
 	}
 	return vs
+}
+
+// unloadedImport is rule 8 for an import of a package of this Go module that
+// ./... does not load: it fails, and no Libraries entry allows it; an entry
+// that would apply to it is itself wrong.
+func unloadedImport(r *Repo, t Tables, u *usage, p *Package, is ImportSpec) []Violation {
+	vs := []Violation{{Rule: "8", Check: "libraries", Pkg: p.Rel, Pos: r.Pos(is.Pos),
+		Msg: fmt.Sprintf("imports %s, a package of this Go module that ./... does not load (it is under a testdata directory, or a directory whose name starts with _ or .), so no check sees its code", is.Path),
+		Fix: "move the package out of testdata/ and out of directories whose name starts with _ or ., where ./... loads it and every rule checks it"}}
+	if idx := applies(t, is.Path); idx >= 0 {
+		u.libsBad[idx] = true
+		vs = append(vs, unloadedEntry(t.Libraries[idx].Path))
+	}
+	return vs
+}
+
+// unloadedEntry is the finding for a Libraries entry that names a package of
+// this Go module that ./... does not load.
+func unloadedEntry(path string) Violation {
+	return Violation{Rule: "8", Check: "libraries",
+		Msg: fmt.Sprintf("Libraries entry %q names a package of this Go module that ./... does not load; no entry allows one", path),
+		Fix: "remove the entry, and move the package where ./... loads it"}
+}
+
+// validateUnloadedEntries finds, without loading code, the Libraries entries
+// whose Path is in this Go module's path under a testdata directory or a
+// directory whose name starts with _ or .: a package ./... does not load.
+func validateUnloadedEntries(modPath string, t Tables) []Violation {
+	var vs []Violation
+	for _, l := range t.Libraries {
+		if unloadedPath(modPath, l.Path) {
+			vs = append(vs, unloadedEntry(l.Path))
+		}
+	}
+	return vs
+}
+
+// unloadedPath reports whether an import path (or a Path ending in /...) is
+// in modPath under a directory ./... leaves out.
+func unloadedPath(modPath, p string) bool {
+	rel, ok := strings.CutPrefix(strings.TrimSuffix(p, "/..."), modPath+"/")
+	if !ok {
+		return false
+	}
+	for elem := range strings.SplitSeq(rel, "/") {
+		if elem == "testdata" || strings.HasPrefix(elem, "_") || strings.HasPrefix(elem, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func fileMatches(pattern, name string) bool {

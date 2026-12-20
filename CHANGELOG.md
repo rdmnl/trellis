@@ -62,6 +62,39 @@ service as a modular monolith of ports and adapters, and all of its wiring.
 
 Requires `archtest/v0.6.0`.
 
+## archtest (unreleased)
+
+Under [Changing a rule](archtest/rules.md#changing-a-rule), the fixes below
+to cgo files, packages `./...` skips and generics in rule 3 make checks find
+what they used to miss, so the release that carries them is a new major
+version.
+
+### Fixed
+
+- **cgo files are checked.** In a `Builds` entry with `CGO: true`, a
+  hand-written file that imports `"C"` was compiled from cgo's rewrite of
+  it and left out, so no rule looked at it. It is now checked as written:
+  its findings point at its own lines, and its `import "C"` is seen by
+  rules 8 and 9.
+- **A package of the project that `./...` skips is not an outside
+  library.** Importing a package of the project's own Go module under
+  `testdata/`, or under a directory whose name starts with `_` or `.`,
+  passed with a `Libraries` entry, though no check saw its code. The
+  import now fails (rule 8), and a `Libraries` entry naming such a package
+  fails too: move the package where `./...` loads it.
+- **Generics no longer carry another module's interface past rule 3.**
+  Outside module M, an interface of M's contract used as a type argument
+  of a generic the project declares outside M (`app.Direct(ctx,
+  billingService)` with `func Direct[T charger](…)`) now fails: the
+  generic could call M's methods through its own constraint. Generics of
+  the standard library or other Go modules (`slices.Contains`,
+  `atomic.Pointer`) may still take it.
+
+### Changed
+
+- The builds of the `Builds` table load concurrently, and `go mod tidy
+  -diff` runs alongside them; findings and their order are unchanged.
+
 ## archtest/v0.6.0
 
 The initial public release of archtest: the architecture checks of
