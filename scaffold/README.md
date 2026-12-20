@@ -214,6 +214,11 @@ cycle: when one would form, the other direction becomes an event.
   publishers, subscriber registration, the root's wiring). To change one,
   change the directories or run a command; `sync` rewrites it. Also
   generated: `sqlc.yaml` and sqlc's `sqlcdb/`.
+- **Taking one file over.** Remove a generated file's header and it is
+  yours: `sync` keeps it as it is (it says `kept`), never removes it, and
+  no longer updates it, so after an upgrade you compare it with what the
+  scaffold would write yourself. Put the header back to hand it back. To
+  take every file over, see [Leaving the scaffold](#leaving-the-scaffold).
 - **Yours.** Everything else. `scaffold` creates these files once, or appends
   one declaration to them (a port to `ports.go`, an event to `events.go`, a
   handler to `handlers.go`), and never touches them again.
@@ -254,7 +259,10 @@ lower: a newer archtest release never turns a passing build red.
 Files you own are never touched by an upgrade, so a newer scaffold never
 changes their shape. When a release changes what your own code must look
 like, or a generated API your code calls, the changelog's **Migrate by
-hand** section for that release says what to change.
+hand** section for that release says what to change. `sync` records the
+release that ran it (`internal/root/scaffold_gen.go`), so after an upgrade
+it says which release you came from, and that every release after it is to
+be read.
 
 ### Leaving the scaffold
 
@@ -388,6 +396,13 @@ search path, so SQL names the module's tables unqualified.
   deletes them. Only one relay per module delivers at a time, across every
   instance. The `outbox` table belongs to `platform/postgres`, and a
   module's own SQL never names it.
+- **An event that fails to publish is tried again, in order.** It stays
+  with its error (`last_error`) and is tried again after 1 s, then twice as
+  long each time, up to every 10 minutes; the events after it wait, so the
+  order holds. After 20 failures (about two hours) it is **parked**: logged
+  at ERROR, counted in `outbox.parked`, no longer tried, and the events
+  after it go on. Fix the cause, then `UPDATE <module>.outbox SET attempts
+  = 0, retry_at = '-infinity' WHERE id = …` sends it again.
 - **Relays are woken, and look when they are not.** Recording an event
   also sends a notification (`pg_notify` on the `outbox` channel) that
   goes out when the transaction commits. Each process running background
@@ -812,7 +827,11 @@ an outside OIDC provider does, and verifying works the same for each.
 
 - **Where the token comes from:** the `Authorization: Bearer` header, or,
   when `AUTH_COOKIE` names one and there is no such header, that cookie (set
-  it `HttpOnly`, `Secure`, `SameSite=Lax`). No token: the request has no
+  it `HttpOnly`, `Secure`, `SameSite=Lax`). The cookie is not read on a
+  request that may write (not `GET`, `HEAD` or `OPTIONS`) that the browser
+  says another site sent (`Sec-Fetch-Site: cross-site`), so a page elsewhere
+  cannot act as the person signed in, whatever the cookie's `SameSite`.
+  No token: the request has no
   caller. A token that is present is verified, on `auth.Public` routes too:
   an invalid or expired one gets 401 `invalid_token`, so the client knows
   to renew it, and while the issuer's keys are not loaded yet, 503
@@ -1722,6 +1741,7 @@ nothing.
   | `job.queue.jobs` | `module`, `job`, `state` (`waiting`, `scheduled`, `running`, `retrying`, `discarded`) | what the queues hold |
   | `job.queue.oldest_wait` (s) | `module`, `job` | how long a job ready to run has waited: workers fall behind as it grows |
   | `outbox.events`, `outbox.oldest_wait` (s) | `module` | events not delivered yet |
+  | `outbox.parked` | `module` | events that failed every attempt: over 0 is an event not delivered until you send it again |
   | `db.client.connection.count`, `db.client.connection.max` | `pool.part` (`requests`, `background`), `state` (`used`, `idle`) | the pool |
   | `db.client.connection.waits`, `db.client.connection.wait_duration` (s) | `pool.part` | work that waited for a connection or its turn to begin a transaction: the pool is too small |
 

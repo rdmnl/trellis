@@ -9,13 +9,18 @@
 package main
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/semver"
@@ -60,25 +65,44 @@ const usage = `usage: scaffold <command> [arguments]   (in a project: go tool sc
   sync                               regenerate every _gen.go file
   eject [--confirm]                  stop depending on the scaffold and archtest, for good (says what it does first)
   docs [<topic>|all]                 print the guide to this scaffold version: where code goes, how each part works
+  version                            print this scaffold's release (and archtest's it pins)
+  help                               print this list
 
 Each command creates the files you fill in, then regenerates the wiring.
 Read the guide first: go tool scaffold docs
 `
 
+// interrupt is done once the process is asked to stop (Ctrl-C, SIGTERM):
+// the go commands a command runs stop, and the command, failing, leaves the
+// project as it found it. A second Ctrl-C stops the scaffold at once.
+var interrupt = context.Background()
+
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop) // the second signal is not caught
+	interrupt = ctx
+	err := run(os.Args[1:])
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "scaffold:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
+func run(args []string) (err error) {
 	if len(args) == 0 {
 		fmt.Print(usage)
 		return nil
 	}
-	if args[0] == "docs" { // needs no project
+	switch args[0] { // they need no project
+	case "docs":
 		return docs(os.Stdout, args[1:])
+	case "help", "-h", "-help", "--help":
+		fmt.Print(usage)
+		return nil
+	case "version", "-version", "--version":
+		fmt.Printf("scaffold %s (archtest %s)\n", cmp.Or(releaseVersion(), "(not a release: built from source)"), archtestVersion)
+		return nil
 	}
 	wd, err := os.Getwd()
 	if err != nil {
@@ -94,6 +118,13 @@ func run(args []string) error {
 		if err := newGoMod(wd); err != nil {
 			return err
 		}
+		// An init that fails takes back the go.mod it began with, so it
+		// can be run again as the first time.
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, os.Remove(filepath.Join(wd, "go.mod")))
+			}
+		}()
 	}
 	p, err := openProject(root)
 	if err != nil {
@@ -147,13 +178,12 @@ func run(args []string) error {
 		n++ // the word for a tenant
 	}
 	if len(rest) != n {
-		return fmt.Errorf("%s takes %d argument(s)\n\n%s", cmd, n, usage)
+		return fmt.Errorf("%s takes %s\n\n%s", cmd, argCount(cmd, want[cmd]), usage)
 	}
 	command := func() error { return p.command(cmd, rest, perTenant) }
 	switch cmd {
-	case "init", "sync", "scopes", "env", "lint":
-		// init starts from nothing, sync only writes what it would write
-		// again, and the others write nothing.
+	case "scopes", "env", "lint":
+		// They write nothing.
 		err = command()
 	default:
 		err = p.atomically(command)
@@ -293,7 +323,7 @@ func (p *project) pinSelf() error {
 // newGoMod starts a go.mod in dir, for init to name, on the Go version
 // installed.
 func newGoMod(dir string) error {
-	out, err := exec.Command("go", "env", "GOVERSION").Output()
+	out, err := exec.CommandContext(interrupt, "go", "env", "GOVERSION").Output()
 	if err != nil {
 		return fmt.Errorf("go env GOVERSION: %w", err)
 	}
@@ -303,4 +333,23 @@ func newGoMod(dir string) error {
 	}
 	gomod := "module example.com/app\n\ngo " + strings.TrimPrefix(fields[0], "go") + "\n"
 	return os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644)
+}
+
+// argCount says how many arguments cmd takes, of n required, for an error:
+// with the optional ones its usage names.
+func argCount(cmd string, n int) string {
+	switch cmd {
+	case "job":
+		return "2 or 3 arguments: <module> <Job> [<every>], and --per-tenant"
+	case "setting":
+		return "3 or 4 arguments: <module> <Name> <type> [<default>]"
+	case "scopes":
+		return "no argument, or one: -v or --json"
+	case "enable":
+		return "1 argument, or tenancy and its <name>"
+	}
+	if n == 1 {
+		return "1 argument"
+	}
+	return fmt.Sprintf("%d arguments", n)
 }

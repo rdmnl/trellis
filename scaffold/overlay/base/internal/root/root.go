@@ -282,14 +282,17 @@ func build(ctx context.Context, cfg Config, logger *slog.Logger) (*service, erro
 	if len(cfg.Standins) > 0 {
 		mods.ready["standins"] = standinsCheck
 	}
-	readyz := readiness.New(mods.ready, logger)
-	handlePublic(mux, "GET /readyz", readyz.ServeHTTP)
-	handlePublic(health, "GET /readyz", readyz.ServeHTTP)
-	routes, serving, err := protect(cfg.Platform, logger, mux, mods.readOnly)
+	routes, serving, authReady, err := protect(cfg.Platform, logger, mux, mods.readOnly)
 	if err != nil {
 		mods.close()
 		return nil, err
 	}
+	if authReady != nil {
+		mods.ready["auth"] = authReady
+	}
+	readyz := readiness.New(mods.ready, logger)
+	handlePublic(mux, "GET /readyz", readyz.ServeHTTP)
+	handlePublic(health, "GET /readyz", readyz.ServeHTTP)
 	schemas, err := bodySchemas()
 	if err != nil {
 		mods.close()

@@ -18,8 +18,9 @@ import (
 )
 
 var (
-	// ErrNoKeys means the issuer's keys are not loaded yet: the token may
-	// be good, so the request gets 503, not 401.
+	// ErrNoKeys means the issuer's keys are not loaded yet, or were last
+	// fetched too long ago to trust: the token may be good, so the request
+	// gets 503, not 401.
 	ErrNoKeys = errors.New("auth: the issuer's keys are not loaded yet")
 	// ErrInvalidToken means the token is not one the service accepts.
 	ErrInvalidToken = errors.New("auth: invalid token")

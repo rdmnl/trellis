@@ -13,6 +13,65 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## scaffold (unreleased)
+
+### Added
+
+- **`version` and `help`**: `go tool scaffold version` prints the
+  scaffold's release and the archtest it pins; `help`, `-h` and `--help`
+  print the commands.
+- **Taking one generated file over**: remove its header, and `sync` keeps
+  it (`kept`), never removes it, and no longer updates it.
+- **`outbox.parked`**: the events that failed every delivery, by module.
+- **`sync` says which release you upgraded from**: it records the release
+  that ran it (`internal/root/scaffold_gen.go`), and after an upgrade
+  points to the changelog's Migrate by hand entries since.
+- **A fast test tier**: `go test -short` (`make test-short`) runs the
+  scaffold's tests that build no project, with no Docker and no archtest
+  proxy.
+
+### Fixed
+
+- **An event that cannot be delivered no longer stops its module's
+  outbox for good.** It is tried again after a wait that doubles each time
+  (1 s up to 10 minutes), with its error in `last_error`, the events after
+  it waiting so the order holds; after 20 failures it is parked, logged at
+  ERROR, and the events after it go on. `cmd/migrate` adds the outbox's
+  new columns.
+- **`/readyz` checks the signing keys are loaded** (`auth`), so an
+  instance takes no traffic it would answer 503.
+- **Fetched signing keys are trusted for a day at most** while the
+  issuer's key set cannot be fetched: a key revoked meanwhile is not
+  accepted for ever.
+- **The token cookie (`AUTH_COOKIE`) is not read on a cross-site request
+  that may write** (`Sec-Fetch-Site: cross-site`, not `GET`, `HEAD` or
+  `OPTIONS`).
+- **A PUT link with no content type stores `application/octet-stream`**:
+  the uploader no longer chooses the type the object is served with.
+- **A command interrupted (Ctrl-C, SIGTERM) or that panics leaves the
+  project as it was**, and can be run again; before, an interrupted
+  `enable postgres` left a project that said postgres was enabled and did
+  not build.
+- **`init` and `sync` are all or nothing**: a failed `init` takes back
+  everything, the go.mod it began with included, and can be run again; a
+  `sync` that fails partway changes nothing.
+- **`init` renames the module in any go.mod go accepts** (a quoted path, a
+  comment, CRLF line ends), and checks the module path as go does; and
+  every command reads a module path with a comment after it.
+- **Adding a store adapter again keeps the `Store` port left in
+  `ports.go`**, and a command that would declare a name a second time is
+  refused, rather than leaving a project that does not build.
+- **Argument errors name the optional arguments** (`job takes 2 or 3
+  arguments`).
+
+### Changed
+
+- **`/readyz` answers from the last round of checks for a second**, so
+  probes cost the database and the object store one round a second at
+  most.
+- **Recording events sends one `pg_notify` per transaction**, however many
+  events it records.
+
 ## scaffold/v0.24.0
 
 The initial public release of the scaffold: the generator that writes a Go

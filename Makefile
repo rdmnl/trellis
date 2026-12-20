@@ -3,7 +3,7 @@
 GOLANGCI_VERSION := $(shell cat archtest/golangci/VERSION)
 LINT_CONFIG      := $(CURDIR)/archtest/golangci/config.yml
 
-.PHONY: help check fmt-check tidy-check lint lint-archtest lint-scaffold test test-archtest test-scaffold golangci-lint stop-store perf
+.PHONY: help check test-short fmt-check tidy-check lint lint-archtest lint-scaffold test test-archtest test-scaffold golangci-lint stop-store perf
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -28,6 +28,10 @@ lint-scaffold: golangci-lint
 	cd scaffold && golangci-lint run --config $(LINT_CONFIG) --build-tags tenancy ./...
 
 test: test-archtest test-scaffold ## Test both modules (the tests start PostgreSQL and the object store in Docker)
+
+test-short: ## The fast tier: both modules' tests that need no Docker and build no project
+	cd archtest && go test -short -count=1 ./...
+	cd scaffold && go test -short -count=1 .
 
 test-archtest:
 	cd archtest && go test -count=1 ./...

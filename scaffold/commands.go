@@ -12,14 +12,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
 // initRepo makes the directory a project: it names its Go module
 // and its binary (cmd/<service>), writes the code every project shares, and
 // generates the wiring.
 func (p *project) initRepo(modPath, service string) error {
-	if modPath == "" || strings.ContainsAny(modPath, " \t\"") {
-		return fmt.Errorf("module path %q: give a Go module path such as github.com/acme/shop", modPath)
+	if err := module.CheckPath(modPath); err != nil {
+		return fmt.Errorf("module path %q: give a Go module path such as github.com/acme/shop (%w)", modPath, err)
 	}
 	if !serviceName.MatchString(service) {
 		return fmt.Errorf("service name %q: use lower-case letters, digits and -", service)
@@ -35,8 +38,18 @@ func (p *project) initRepo(modPath, service string) error {
 	if err != nil {
 		return err
 	}
-	s := strings.Replace(string(src), "module "+p.modPath+"\n", "module "+modPath+"\n", 1)
-	if err := os.WriteFile(gomod, []byte(s), 0o644); err != nil {
+	f, err := modfile.Parse(gomod, src, nil)
+	if err != nil {
+		return err
+	}
+	if err := f.AddModuleStmt(modPath); err != nil {
+		return err
+	}
+	out, err := f.Format()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(gomod, out, 0o644); err != nil {
 		return err
 	}
 	p.note("updated", gomod)
@@ -97,8 +110,16 @@ func (p *project) addAdapter(m, kind string) error {
 			return err
 		}
 	case "store":
-		if err := p.appendTo(p.moduleFile(m, "internal", "app", "ports.go"), "storeport", tmplStorePort, d); err != nil {
+		// A Store port left from an adapter removed by hand is kept: the new
+		// adapter implements it.
+		at, err := declaredIn(p.moduleFile(m, "internal", "app"), "Store")
+		if err != nil {
 			return err
+		}
+		if at == "" {
+			if err := p.appendTo(p.moduleFile(m, "internal", "app", "ports.go"), "storeport", tmplStorePort, d); err != nil {
+				return err
+			}
 		}
 		if p.postgres() {
 			if err := p.addPostgresStore(m); err != nil {

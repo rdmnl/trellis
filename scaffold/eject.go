@@ -79,8 +79,8 @@ var ejectEntries = []ejectEntry{
 		"runs the service's parts together: Group owns them, cancels the rest when one fails, and waits for all"},
 	{"Goroutines", "internal/platform/sse", "sse_gen.go", "Serve",
 		"a stream's writer: Serve owns it, and it ends with the request or when the server stops"},
-	{"Goroutines", "internal/platform/readiness", "readiness_gen.go", "(*Handler).ServeHTTP",
-		"runs GET /readyz's checks at once: each is bounded by the request's timeout, and its result goes to a buffered channel, so it ends even when the answer has gone"},
+	{"Goroutines", "internal/platform/readiness", "readiness_gen.go", "(*Handler).round",
+		"runs GET /readyz's checks at once: each is bounded by Timeout, and its result goes to a buffered channel, so it ends even when the round has gone"},
 	{"Goroutines", "internal/root", "root_gen.go", "serve",
 		"the HTTP server's Serve: serve owns it and waits for it on shutdown"},
 	{"Goroutines", "internal/platform/postgres", "postgres_gen.go", "Relay",
@@ -187,9 +187,12 @@ func (p *project) eject() error {
 		return err
 	}
 	p.ejecting = false
-	// The registry's name, which only the scaffold reads back.
-	if err := os.Remove(p.file("internal", "root", "tenants_gen.go")); err != nil && !os.IsNotExist(err) {
-		return err
+	// The registry's name, and the release that last synced, which only
+	// the scaffold reads back.
+	for _, name := range []string{p.file("internal", "root", "tenants_gen.go"), p.syncedFile()} {
+		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 
 	// 4: archtest, copied.

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -108,6 +109,60 @@ func TestRelayKeepsWhatFailsToDeliver(t *testing.T) {
 	}
 	if n := count(t, db, "outbox"); n != 1 {
 		t.Errorf("%d events left in the outbox, want the 1 that failed", n)
+	}
+}
+
+// TestRelayRetriesInOrderThenParks: an event that cannot be delivered waits
+// to be tried again, with its error, and the events after it wait with it,
+// in order; at its last attempt it is parked, and those after it go on.
+func TestRelayRetriesInOrderThenParks(t *testing.T) {
+	db := postgrestest.New(t, "m", fstest.MapFS{})
+	for _, name := range []string{"Broken", "Happened", "Happened"} {
+		if err := postgres.Enqueue(t.Context(), db, name, struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	relay := func() (order []string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		err := postgres.Relay(ctx, db, slog.New(slog.DiscardHandler), func(_ context.Context, _ int64, event string, _ []byte) error {
+			order = append(order, event)
+			if event == "Broken" {
+				return errors.New("no such event")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return order
+	}
+	// Tried at once, then after 1 s, 2 s, …: within 2 s, at most twice,
+	// and nothing after it.
+	if order := relay(); len(order) == 0 || slices.Contains(order, "Happened") {
+		t.Errorf("delivered %v, want Broken tried and the events after it waiting", order)
+	}
+	var attempts int
+	var lastError string
+	if err := db.QueryRow(t.Context(), "SELECT attempts, last_error FROM outbox WHERE event = 'Broken'").Scan(&attempts, &lastError); err != nil {
+		t.Fatal(err)
+	}
+	if attempts < 1 || !strings.Contains(lastError, "no such event") {
+		t.Errorf("Broken: %d attempts, last error %q", attempts, lastError)
+	}
+
+	// Its last attempt parks it, and the rest go on.
+	if _, err := db.Exec(t.Context(), "UPDATE outbox SET attempts = $1, retry_at = '-infinity' WHERE event = 'Broken'", postgres.RelayAttempts-1); err != nil {
+		t.Fatal(err)
+	}
+	if order := relay(); !slices.Equal(order, []string{"Broken", "Happened", "Happened"}) {
+		t.Errorf("delivered %v, want Broken once more, then the rest", order)
+	}
+	if order := relay(); len(order) != 0 {
+		t.Errorf("delivered %v once Broken was parked, want nothing", order)
+	}
+	if n := count(t, db, "outbox"); n != 1 {
+		t.Errorf("%d events left in the outbox, want the parked one", n)
 	}
 }
 

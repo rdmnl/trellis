@@ -165,6 +165,44 @@ func TestHandlerReadsACookie(t *testing.T) {
 	}
 }
 
+// TestHandlerIgnoresACrossSiteCookieOnWrites: a request that may write,
+// which the browser says another site sent, is not signed in by the token
+// cookie; the same request from the service's own pages, a read from
+// anywhere, and a header's token are.
+func TestHandlerIgnoresACrossSiteCookieOnWrites(t *testing.T) {
+	iss := authtest.New(t)
+	cfg := iss.Config()
+	cfg.Cookie = "session"
+	mux := routes()
+	mux.Handle("POST /me", auth.Required(http.HandlerFunc(whoami)))
+	h := newAuthenticator(t, cfg).Handler(mux)
+	for _, c := range []struct {
+		name, method, site string
+		header             bool
+		status             int
+	}{
+		{"a cross-site write", http.MethodPost, "cross-site", false, 401},
+		{"a same-origin write", http.MethodPost, "same-origin", false, 200},
+		{"a write from a client that is no browser", http.MethodPost, "", false, 200},
+		{"a cross-site write with the header", http.MethodPost, "cross-site", true, 200},
+		{"a cross-site read", http.MethodGet, "cross-site", false, 200},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), c.method, "/me", nil)
+		req.AddCookie(&http.Cookie{Name: "session", Value: iss.Token(t, "ada")})
+		if c.site != "" {
+			req.Header.Set("Sec-Fetch-Site", c.site)
+		}
+		if c.header {
+			req.Header.Set("Authorization", "Bearer "+iss.Token(t, "ada"))
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.status {
+			t.Errorf("%s: status %d, want %d", c.name, rec.Code, c.status)
+		}
+	}
+}
+
 // TestHandlerNamesTheRoute: the route the mux matched is on the request
 // the caller of the handler holds, as telemetry needs to name its span,
 // whether the request is served or refused.

@@ -40,6 +40,7 @@ func TestReady(t *testing.T) {
 		"database":      func(context.Context) error { return nil },
 		"orders/mailer": func(context.Context) error { return broken },
 	}, slog.New(slog.NewTextHandler(&logs, nil)))
+	h.fresh = 0
 
 	if code, body := get(t, h); code != http.StatusOK || !strings.Contains(body, `"ready"`) {
 		t.Errorf("all passing: %d %s", code, body)
@@ -86,5 +87,22 @@ func TestSlowCheck(t *testing.T) {
 func TestNoChecks(t *testing.T) {
 	if code, _ := get(t, New(nil, slog.New(slog.DiscardHandler))); code != http.StatusOK {
 		t.Errorf("no checks: %d", code)
+	}
+}
+
+// TestFreshResultsAnswer: requests within Fresh of a round are answered by
+// it, without running the checks again.
+func TestFreshResultsAnswer(t *testing.T) {
+	runs := 0
+	h := New(map[string]func(context.Context) error{
+		"database": func(context.Context) error { runs++; return nil },
+	}, slog.New(slog.DiscardHandler))
+	for range 5 {
+		if code, _ := get(t, h); code != http.StatusOK {
+			t.Fatalf("status %d", code)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the check ran %d times in a row of requests, want once", runs)
 	}
 }

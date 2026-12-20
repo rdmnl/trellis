@@ -30,12 +30,12 @@ func reportErrors(_ Config, logger *slog.Logger) (*slog.Logger, func(), error) {
 	return logger, func() {}, nil
 }
 
-// protect returns the handler serving mux's routes, and the background work
-// that needs. The service authenticates no request (scaffold enable auth), so
-// it is mux itself, answering a request no route matches with a problem, and
-// there is none.
-func protect(_ PlatformConfig, _ *slog.Logger, mux *http.ServeMux, _ func(context.Context, uuid.UUID) error) (http.Handler, func(context.Context) error, error) {
-	return httpjson.Routes(mux), func(context.Context) error { return nil }, nil
+// protect returns the handler serving mux's routes, the background work
+// that needs, and its readiness check. The service authenticates no request
+// (scaffold enable auth), so it is mux itself, answering a request no route
+// matches with a problem, and there is no work and no check.
+func protect(_ PlatformConfig, _ *slog.Logger, mux *http.ServeMux, _ func(context.Context, uuid.UUID) error) (http.Handler, func(context.Context) error, func(context.Context) error, error) {
+	return httpjson.Routes(mux), func(context.Context) error { return nil }, nil, nil
 }
 
 // handlePublic registers a route of the root's own, GET /healthz, on mux,

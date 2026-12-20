@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"errors"
+	"flag"
 	"fmt"
 	"go/format"
 	"io/fs"
@@ -21,6 +22,11 @@ import (
 // are checked by this working tree's rules. Its version is a hash of its
 // files, so the module cache never serves an older copy.
 func TestMain(m *testing.M) {
+	flag.Parse()
+	if testing.Short() {
+		// The fast tier: no project is built, so no archtest proxy.
+		os.Exit(m.Run())
+	}
 	code, err := withArchtestProxy(m)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -83,6 +89,9 @@ func withArchtestProxy(m *testing.M) (int, error) {
 // a go.mod with its go directive, as when init runs in an empty directory.
 func newEmpty(t *testing.T) *project {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("builds a project: run without -short")
+	}
 	dir := t.TempDir()
 	gomod := "module example.com/app\n\ngo 1.27.5\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
@@ -812,6 +821,9 @@ func (s *Service) Later(ctx context.Context) error {
 }
 
 func TestInitInAnEmptyDirectory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds projects: run without -short")
+	}
 	scaffold := filepath.Join(t.TempDir(), "scaffold")
 	goCmd(t, ".", "build", "-o", scaffold, ".")
 	run := func(dir string, args ...string) error {

@@ -228,3 +228,62 @@ func TestJWKS(t *testing.T) {
 		t.Errorf("Run: %v", err)
 	}
 }
+
+// TestReadyOnceKeysAreLoaded: an Authenticator with a JWKS URL is not ready
+// until its first fetch succeeds.
+func TestReadyOnceKeysAreLoaded(t *testing.T) {
+	sig := newSigner(t, "sig")
+	is := &issuer{}
+	is.set(false, sig.public(t))
+	srv := httptest.NewServer(is)
+	t.Cleanup(srv.Close)
+	a, err := New(Config{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "svc",
+		Algorithms: []string{"ES256"}, ScopeClaim: "scope"}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Ready(t.Context()); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("ready before the first fetch: %v, want ErrNoKeys", err)
+	}
+	if err := a.keys.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Ready(t.Context()); err != nil {
+		t.Errorf("ready once the keys are loaded: %v", err)
+	}
+}
+
+// TestKeysTooOldAreNotTrusted: keys fetched longer than a day ago, with
+// every fetch since failing, verify no token, and the service says it is
+// not ready, until a fetch succeeds again: a key the issuer revoked while
+// it could not be reached is not trusted for ever.
+func TestKeysTooOldAreNotTrusted(t *testing.T) {
+	sig := newSigner(t, "sig")
+	is := &issuer{}
+	is.set(false, sig.public(t))
+	srv := httptest.NewServer(is)
+	t.Cleanup(srv.Close)
+	a, err := New(Config{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "svc",
+		Algorithms: []string{"ES256"}, ScopeClaim: "scope"}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.keys.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.keys.mu.Lock()
+	a.keys.loaded = time.Now().Add(-keysLast - time.Minute)
+	a.keys.mu.Unlock()
+	if err := a.Ready(t.Context()); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("ready with keys older than %s: %v, want ErrNoKeys", keysLast, err)
+	}
+	if _, err := a.Verify(t.Context(), sig.token(t)); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("a token verified with keys older than %s: %v, want ErrNoKeys", keysLast, err)
+	}
+	if err := a.keys.fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Verify(t.Context(), sig.token(t)); err != nil {
+		t.Errorf("a token once the keys are fetched again: %v", err)
+	}
+}

@@ -116,7 +116,11 @@ type refusedKey struct{}
 type ignoredKey struct{}
 
 // token returns the request's token, and whether it has one. An
-// Authorization header that is not one Bearer token is an error.
+// Authorization header that is not one Bearer token is an error. The
+// cookie's token is not read on a request that may change something (not
+// GET, HEAD or OPTIONS) that the browser says another site sent
+// (Sec-Fetch-Site: cross-site): a page elsewhere cannot act as the person
+// signed in, whatever the cookie's SameSite.
 func (a *Authenticator) token(r *http.Request) (string, bool, error) {
 	switch hs := r.Header.Values("Authorization"); len(hs) {
 	case 0:
@@ -137,7 +141,21 @@ func (a *Authenticator) token(r *http.Request) (string, bool, error) {
 	if err != nil || cookie.Value == "" {
 		return "", false, nil
 	}
+	if crossSiteWrite(r) {
+		trace.SpanFromContext(r.Context()).AddEvent("auth: the token cookie of a cross-site request that may write is not read")
+		return "", false, nil
+	}
 	return cookie.Value, true, nil
+}
+
+// crossSiteWrite reports whether r may change something and the browser
+// says another site sent it.
+func crossSiteWrite(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site")
 }
 
 // refuse answers a request whose token could not be accepted: 503 when the

@@ -27,6 +27,10 @@ const (
 	fetchTimeout = 10 * time.Second
 	// maxJWKS bounds the size of the issuer's key set.
 	maxJWKS = 1 << 20
+	// keysLast is how long fetched keys are trusted when no fetch succeeds
+	// since: an issuer that revoked a key while the service could not reach
+	// it has that key refused once this has passed, rather than never.
+	keysLast = 24 * time.Hour
 )
 
 // keySource holds the keys tokens are verified with: a static set, or the
@@ -37,12 +41,14 @@ type keySource struct {
 	logger *slog.Logger
 	wake   chan struct{} // asks run to fetch now: a token named an unknown key
 
-	// How often run fetches; tests shorten them.
-	every, after, retry time.Duration
+	// How often run fetches, and how long fetched keys last; tests shorten
+	// them.
+	every, after, retry, last time.Duration
 
 	mu      sync.RWMutex
 	set     jwk.Set // nil until loaded
 	fetched time.Time
+	loaded  time.Time // when set was last fetched
 }
 
 func newStaticKeys(set jwk.Set) *keySource {
@@ -61,14 +67,27 @@ func newJWKSKeys(url string, logger *slog.Logger) *keySource {
 		return nil
 	}
 	return &keySource{url: url, client: client, logger: logger,
-		wake: make(chan struct{}, 1), every: refreshEvery, after: refetchAfter, retry: time.Second}
+		wake: make(chan struct{}, 1), every: refreshEvery, after: refetchAfter, retry: time.Second, last: keysLast}
 }
 
-// current returns the keys, or nil when none is loaded yet.
+// current returns the keys, or nil when none is loaded yet, or the issuer's
+// were fetched longer than k.last ago.
 func (k *keySource) current() jwk.Set {
 	k.mu.RLock()
 	defer k.mu.RUnlock()
+	if !k.static() && k.set != nil && time.Since(k.loaded) > k.last {
+		return nil
+	}
 	return k.set
+}
+
+// ready says whether tokens can be verified: ErrNoKeys while no keys are
+// loaded, or the issuer's are too old to trust.
+func (k *keySource) ready(context.Context) error {
+	if k.current() == nil {
+		return ErrNoKeys
+	}
+	return nil
 }
 
 // static reports whether the keys are fixed: a token's unknown key ID then
@@ -91,7 +110,8 @@ func (k *keySource) unknownKey() {
 // run fetches the issuer's keys until ctx is done: at once, then every
 // k.every, and when a token names an unknown key, at most once every
 // k.after. Until the first fetch succeeds it retries with backoff, up to
-// k.after apart. A failed fetch keeps the keys it had.
+// k.after apart. A failed fetch keeps the keys it had, for k.last after they
+// were fetched.
 func (k *keySource) run(ctx context.Context) error {
 	if k.static() {
 		return nil
@@ -169,7 +189,7 @@ func (k *keySource) fetch(ctx context.Context) error {
 		return err
 	}
 	k.mu.Lock()
-	k.set = set
+	k.set, k.loaded = set, time.Now()
 	k.mu.Unlock()
 	return nil
 }

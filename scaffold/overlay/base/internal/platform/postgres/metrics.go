@@ -61,7 +61,8 @@ func (p *Pool) measure() (func() error, error) {
 }
 
 // measureOutbox records how many events wait in the outbox of db's module
-// (outbox.events), and how long the oldest has (outbox.oldest_wait), until
+// (outbox.events), how long the oldest has (outbox.oldest_wait), and how
+// many are parked after failing every attempt (outbox.parked), until
 // the function it returns is called. Every process relaying says the same:
 // take the greatest, not the sum.
 func measureOutbox(ctx context.Context, db *DB) (func() error, error) {
@@ -70,22 +71,27 @@ func measureOutbox(ctx context.Context, db *DB) (func() error, error) {
 		metric.WithDescription("Events recorded and not delivered yet, by module."))
 	oldest, err2 := m.Float64ObservableGauge("outbox.oldest_wait", metric.WithUnit("s"),
 		metric.WithDescription("How long the oldest event not delivered yet has waited, by module."))
-	if err := errors.Join(err1, err2); err != nil {
+	parked, err3 := m.Int64ObservableGauge("outbox.parked", metric.WithUnit("{event}"),
+		metric.WithDescription("Events whose every delivery failed, no longer tried, by module."))
+	if err := errors.Join(err1, err2, err3); err != nil {
 		return nil, err
 	}
 	module := metric.WithAttributes(attribute.String("module", db.module))
 	reg, err := m.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		ctx, cancel := context.WithTimeout(Untraced(ctx), measureTimeout)
 		defer cancel()
-		var n int64
+		var n, p int64
 		var wait float64
-		if err := db.QueryRow(ctx, "SELECT count(*), coalesce(extract(epoch FROM now() - min(recorded_at)), 0)::float8 FROM outbox").Scan(&n, &wait); err != nil {
+		if err := db.QueryRow(ctx, "SELECT count(*) FILTER (WHERE attempts < $1), "+
+			"coalesce(extract(epoch FROM now() - min(recorded_at) FILTER (WHERE attempts < $1)), 0)::float8, "+
+			"count(*) FILTER (WHERE attempts >= $1) FROM outbox", RelayAttempts).Scan(&n, &wait, &p); err != nil {
 			return err
 		}
 		o.ObserveInt64(events, n, module)
 		o.ObserveFloat64(oldest, wait, module)
+		o.ObserveInt64(parked, p, module)
 		return nil
-	}, events, oldest)
+	}, events, oldest, parked)
 	if err != nil {
 		return nil, err
 	}

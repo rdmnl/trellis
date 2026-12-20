@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+
+	"golang.org/x/mod/modfile"
 )
 
 // genHeader marks a file scaffold owns. Never edit such a file:
@@ -78,10 +82,8 @@ func readModulePath(gomod string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
-			return strings.Trim(strings.TrimSpace(rest), `"`), nil
-		}
+	if mp := modfile.ModulePath(data); mp != "" {
+		return mp, nil
 	}
 	return "", fmt.Errorf("%s: no module directive", gomod)
 }
@@ -235,7 +237,7 @@ func (p *project) goVersion() (string, error) {
 
 // goCmd runs the go command in the repository.
 func (p *project) goCmd(args ...string) error {
-	cmd := exec.Command("go", args...)
+	cmd := exec.CommandContext(interrupt, "go", args...)
 	cmd.Dir = p.root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, out)
@@ -393,6 +395,21 @@ func (p *project) appendTo(name, tmplName, text string, d any) error {
 	if err := t.Execute(&b, d); err != nil {
 		return err
 	}
+	// What it adds must be new to the package: a second declaration of a
+	// name is still valid syntax, and would only fail at build.
+	if added, err := parser.ParseFile(token.NewFileSet(), "", append([]byte("package p\n\n"), b.Bytes()...), parser.SkipObjectResolution); err == nil {
+		var names []string
+		for _, id := range topLevel(added) {
+			if id.Name != "_" {
+				names = append(names, id.Name)
+			}
+		}
+		if at, err := declaredIn(filepath.Dir(name), names...); err != nil {
+			return err
+		} else if at != "" {
+			return fmt.Errorf("%s: what this command adds is declared already, at %s: remove or rename it, then run the command again", filepath.Dir(name), at)
+		}
+	}
 	src, err := format.Source(append(append(bytes.TrimRight(old, "\n"), "\n\n"...), b.Bytes()...))
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -439,8 +456,16 @@ func (p *project) writeGenerated(name string, src []byte) error {
 		}
 		src = grouped
 	}
-	if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, src) {
-		return nil
+	if old, err := os.ReadFile(name); err == nil {
+		if bytes.Equal(old, src) {
+			return nil
+		}
+		// A generated file whose header the developer removed is theirs
+		// now: sync leaves it as it is, and never removes it.
+		if generatedSource(src) && !generatedSource(old) {
+			p.note("kept", name)
+			return nil
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return err
@@ -450,6 +475,11 @@ func (p *project) writeGenerated(name string, src []byte) error {
 	}
 	p.note("generated", name)
 	return nil
+}
+
+// generatedSource reports whether src begins with scaffold's header.
+func generatedSource(src []byte) bool {
+	return bytes.HasPrefix(src, []byte(genHeader)) || bytes.HasPrefix(src, []byte(genHeaderHash))
 }
 
 // AnyRetryAfter reports whether one of d.Jobs has a wait of its own.

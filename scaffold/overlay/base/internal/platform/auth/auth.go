@@ -274,3 +274,10 @@ func New(cfg Config, logger *slog.Logger) (*Authenticator, error) {
 func (a *Authenticator) Run(ctx context.Context) error {
 	return a.keys.run(ctx)
 }
+
+// Ready is a readiness check (package readiness): ErrNoKeys until the
+// issuer's keys are loaded, and when they could not be fetched for a day. Until it passes, every request with a token
+// gets 503, so the instance should take no traffic.
+func (a *Authenticator) Ready(ctx context.Context) error {
+	return a.keys.ready(ctx)
+}

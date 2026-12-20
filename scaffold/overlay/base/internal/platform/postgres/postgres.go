@@ -872,9 +872,16 @@ func prepare(ctx context.Context, conn *pgx.Conn, module, service string) error 
 				"payload jsonb NOT NULL, " +
 				"trace_context jsonb NOT NULL DEFAULT '{}', " +
 				"carried jsonb NOT NULL DEFAULT '{}', " +
-				"recorded_at timestamptz NOT NULL DEFAULT now())"},
+				"recorded_at timestamptz NOT NULL DEFAULT now(), " +
+				"attempts integer NOT NULL DEFAULT 0, " +
+				"retry_at timestamptz NOT NULL DEFAULT '-infinity', " +
+				"last_error text)"},
 			// An outbox made before events carried their tenant and origin.
 			{"column", "outbox.carried", "ALTER TABLE " + s + ".outbox ADD COLUMN carried jsonb NOT NULL DEFAULT '{}'"},
+			// An outbox made before a failed delivery waited to be tried again.
+			{"column", "outbox.attempts", "ALTER TABLE " + s + ".outbox ADD COLUMN attempts integer NOT NULL DEFAULT 0"},
+			{"column", "outbox.retry_at", "ALTER TABLE " + s + ".outbox ADD COLUMN retry_at timestamptz NOT NULL DEFAULT '-infinity'"},
+			{"column", "outbox.last_error", "ALTER TABLE " + s + ".outbox ADD COLUMN last_error text"},
 			// The messages from outside the module handled (Once).
 			{"table", Received, "CREATE TABLE " + s + "." + Received + " (" +
 				"consumer text NOT NULL, " +
@@ -1176,15 +1183,18 @@ func Enqueue(ctx context.Context, db *DB, name string, event any) error {
 	q := On(ctx, db)
 	_, err = q.Exec(ctx, "INSERT INTO outbox (event, payload, trace_context, carried) VALUES ($1, $2, $3, $4)",
 		name, payload, map[string]string(carrier), carried)
-	if err == nil {
+	st, inTx := ctx.Value(keyOf(db)).(txState)
+	if err == nil && (!inTx || !*st.recorded) {
 		// Sent when the event commits: the relays' listener, in whichever
-		// process, wakes the module's relay.
+		// process, wakes the module's relay. Once per transaction is
+		// enough, however many events it records.
 		_, err = q.Exec(ctx, "SELECT pg_notify($1, $2)", outboxChannel, db.module)
 	}
-	if err == nil && db.w != nil {
-		if st, ok := ctx.Value(keyOf(db)).(txState); ok {
+	if err == nil {
+		switch {
+		case inTx:
 			*st.recorded = true
-		} else {
+		case db.w != nil:
 			db.w.wake(db.module)
 		}
 	}
@@ -1319,13 +1329,29 @@ const (
 
 const relayBatch = 100
 
+// RelayAttempts is how many times Relay tries to deliver an event before it
+// parks it. After a failed delivery the event waits before it is tried
+// again, twice as long each time, from relayRetryFirst up to relayRetryMost,
+// and the events after it wait with it: an event that keeps failing is
+// parked after about two hours.
+const (
+	RelayAttempts   = 20
+	relayRetryFirst = time.Second
+	relayRetryMost  = 10 * time.Minute
+)
+
 // Relay hands the events recorded in the outbox of db's module to deliver,
 // with their outbox ID, in the order they were recorded, and deletes each one delivered, until ctx
 // is done. Each is delivered with the context it was recorded in restored:
 // its trace and, with tenancy, its tenant and origin. Only one Relay per module delivers at a time, across every
-// instance of the service. An event whose delivery fails stays and is
-// handed over again at the next round, after the failure is logged: delivery
-// is at least once.
+// instance of the service. An event whose delivery fails stays, with its
+// error (last_error), and is handed over again after a wait that doubles each
+// time, the events after it waiting with it, so they keep their order:
+// delivery is at least once. After RelayAttempts failures the event is
+// parked: it stays in the outbox, logged at ERROR and counted in
+// outbox.parked, and the events after it go on. Resetting its attempts
+// (UPDATE <module>.outbox SET attempts = 0, retry_at = '-infinity' WHERE
+// id = …) hands it over again.
 func Relay(ctx context.Context, db *DB, logger *slog.Logger, deliver func(ctx context.Context, id int64, event string, payload []byte) error) error {
 	ctx = Background(ctx)
 	unmeasure, err := measureOutbox(ctx, db)
@@ -1412,7 +1438,7 @@ func relayOnce(ctx context.Context, db *DB, deliver func(ctx context.Context, id
 	// transaction.
 	var pending bool
 	if err := statement(func(ctx context.Context) error {
-		return db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM outbox)").Scan(&pending)
+		return db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM outbox WHERE attempts < $1 AND retry_at <= now())", RelayAttempts).Scan(&pending)
 	}); err != nil || !pending {
 		return 0, false, err
 	}
@@ -1440,21 +1466,24 @@ func relayOnce(ctx context.Context, db *DB, deliver func(ctx context.Context, id
 		return 0, false, err
 	}
 	type record struct {
-		id      int64
-		event   string
-		payload []byte
-		trace   map[string]string
-		carried []byte
+		id       int64
+		event    string
+		payload  []byte
+		trace    map[string]string
+		carried  []byte
+		attempts int
+		due      bool // not waiting to be tried again
 	}
 	var records []record
 	if err := statement(func(ctx context.Context) error {
-		rows, err := tx.Query(ctx, "SELECT id, event, payload, trace_context, carried FROM outbox ORDER BY id LIMIT $1", relayBatch)
+		rows, err := tx.Query(ctx, "SELECT id, event, payload, trace_context, carried, attempts, retry_at <= now() FROM outbox "+
+			"WHERE attempts < $1 ORDER BY id LIMIT $2", RelayAttempts, relayBatch)
 		if err != nil {
 			return err
 		}
 		records, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (record, error) {
 			var rec record
-			err := r.Scan(&rec.id, &rec.event, &rec.payload, &rec.trace, &rec.carried)
+			err := r.Scan(&rec.id, &rec.event, &rec.payload, &rec.trace, &rec.carried, &rec.attempts, &rec.due)
 			return rec, err
 		})
 		return err
@@ -1464,13 +1493,22 @@ func relayOnce(ctx context.Context, db *DB, deliver func(ctx context.Context, id
 	var (
 		delivered  []int64
 		deliverErr error
+		failed     *record
+		waiting    bool
 	)
 	delivering, stopDelivering := outlasting(ctx, relayFinish)
 	defer stopDelivering()
 	for end := time.Now().Add(relayRound); len(delivered) < len(records) && ctx.Err() == nil; {
 		rec := records[len(delivered)]
+		if !rec.due {
+			waiting = true
+			break // it waits to be tried again, and those after it with it
+		}
 		if deliverErr = deliverTraced(delivering, rec.id, rec.event, rec.payload, rec.trace, rec.carried, deliver); deliverErr != nil {
 			deliverErr = fmt.Errorf("deliver %s (outbox id %d): %w", rec.event, rec.id, deliverErr)
+			if delivering.Err() == nil { // not cut short as the service stops
+				failed = &rec
+			}
 			break
 		}
 		delivered = append(delivered, rec.id)
@@ -1486,12 +1524,39 @@ func relayOnce(ctx context.Context, db *DB, deliver func(ctx context.Context, id
 			return 0, false, err
 		}
 	}
+	if failed != nil {
+		attempts := failed.attempts + 1
+		if err := statement(func(ctx context.Context) error {
+			_, err := tx.Exec(ctx, "UPDATE outbox SET attempts = $2, last_error = $3, retry_at = now() + $4::interval WHERE id = $1",
+				failed.id, attempts, deliverErr.Error(), relayRetryAfter(attempts))
+			return err
+		}); err != nil {
+			return 0, false, err
+		}
+		if attempts >= RelayAttempts {
+			deliverErr = fmt.Errorf("%w; parked after %d attempts: it stays in the outbox, and the events after it go on", deliverErr, attempts)
+		} else {
+			deliverErr = fmt.Errorf("%w; tried again in %s, the events after it waiting", deliverErr, relayRetryAfter(attempts))
+		}
+	}
 	committed = true // a failed commit leaves nothing to roll back
 	if err := statement(tx.Commit); err != nil {
 		return 0, false, err
 	}
-	more = ctx.Err() == nil && (len(delivered) == relayBatch || (deliverErr == nil && len(delivered) < len(records)))
+	more = ctx.Err() == nil && !waiting && (len(delivered) == relayBatch || (deliverErr == nil && len(delivered) < len(records)))
 	return len(delivered), more, deliverErr
+}
+
+// relayRetryAfter is how long an event that failed attempts times waits to
+// be tried again.
+func relayRetryAfter(attempts int) time.Duration {
+	wait := relayRetryFirst
+	for range attempts - 1 {
+		if wait *= 2; wait >= relayRetryMost {
+			return relayRetryMost
+		}
+	}
+	return wait
 }
 
 // outlasting returns ctx for work that may go on for d once ctx is done, and

@@ -17,6 +17,9 @@ import (
 // token for none is refused; that a second cmd/migrate changes nothing;
 // and that a per-tenant job runs once in each workspace.
 func TestEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds projects: run without -short")
+	}
 	bin := t.TempDir()
 	install := exec.Command("go", "install", ".")
 	install.Env = append(os.Environ(), "GOBIN="+bin, "GOWORK=off")

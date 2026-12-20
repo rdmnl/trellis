@@ -128,16 +128,29 @@ func (t *savedTree) restore() error {
 	return errors.Join(errs...)
 }
 
-// atomically runs a command that changes the project; when it fails, the
-// project is put back as it was before.
+// atomically runs a command that changes the project; when it fails, is
+// interrupted (its go commands stopped) or panics, the project is put back
+// as it was before.
 func (p *project) atomically(command func() error) error {
 	before, err := saveTree(p.root)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			p.changes = nil
+			if err := before.restore(); err != nil {
+				fmt.Fprintln(os.Stderr, "scaffold: the project could not be put back as it was before the command:", err)
+			}
+			panic(r)
+		}
+	}()
 	cause := command()
 	if cause == nil {
 		return nil
+	}
+	if interrupt.Err() != nil {
+		cause = fmt.Errorf("interrupted; the project is as it was before the command: %w", cause)
 	}
 	p.changes = nil
 	if err := before.restore(); err != nil {

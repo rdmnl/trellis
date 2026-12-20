@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"mime"
@@ -54,6 +55,8 @@ type GetOptions struct {
 // PutOptions shape a link that stores an object.
 type PutOptions struct {
 	// ContentType is the type stored with the object; the request sends it.
+	// Unset, it is application/octet-stream: the uploader never chooses it,
+	// so a file uploaded as text/html is never served as a page.
 	ContentType string
 	// Replace lets the link overwrite an object already at the name. Without
 	// it, the link stores only where nothing is (412 from a store that
@@ -120,7 +123,8 @@ func (b *Bucket) PresignPut(ctx context.Context, name string, size int64, expire
 	if expires, err = b.c.linkLife(ctx, expires); err != nil {
 		return Link{}, err
 	}
-	in := &s3.PutObjectInput{Bucket: &b.c.bucket, Key: &key, ContentLength: &size, ContentType: optional(opts.ContentType)}
+	contentType := cmp.Or(opts.ContentType, "application/octet-stream")
+	in := &s3.PutObjectInput{Bucket: &b.c.bucket, Key: &key, ContentLength: &size, ContentType: &contentType}
 	if !opts.Replace {
 		in.IfNoneMatch = aws.String("*")
 	}

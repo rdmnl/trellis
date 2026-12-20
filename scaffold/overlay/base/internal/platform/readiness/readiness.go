@@ -23,6 +23,11 @@ import (
 // Timeout bounds each check: one that has not answered by then fails.
 const Timeout = 2 * time.Second
 
+// Fresh is how long the checks' results answer the requests that follow:
+// probes from several load balancers, or anyone, cost the database and the
+// services checked one round each at most this often.
+const Fresh = time.Second
+
 // errTimedOut is a check that did not answer within Timeout.
 var errTimedOut = errors.New("timed out")
 
@@ -31,12 +36,19 @@ type Handler struct {
 	checks  map[string]func(context.Context) error
 	names   []string
 	timeout time.Duration
+	fresh   time.Duration
 	logger  *slog.Logger
 
 	stopping atomic.Bool
 
 	mu      sync.Mutex
 	failing map[string]bool // the checks failing at the last request
+
+	last struct {
+		sync.Mutex
+		at     time.Time
+		failed []string
+	}
 }
 
 // New returns a Handler running checks, by name, on every request, and
@@ -46,6 +58,7 @@ func New(checks map[string]func(context.Context) error, logger *slog.Logger) *Ha
 		checks:  checks,
 		names:   slices.Sorted(maps.Keys(checks)),
 		timeout: Timeout,
+		fresh:   Fresh,
 		logger:  logger,
 		failing: map[string]bool{},
 	}
@@ -68,7 +81,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, r, http.StatusServiceUnavailable, problem.CodeNotReady, "not ready: the service is stopping")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
+	failed := h.check(r.Context())
+	if len(failed) > 0 {
+		httpjson.Error(w, r, http.StatusServiceUnavailable, problem.CodeNotReady, "not ready: "+strings.Join(failed, ", "))
+		return
+	}
+	httpjson.Write(w, r, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+// check returns the checks failing: those of the last round, when it ran
+// less than h.fresh ago, else those of a new one. Requests at the same time
+// wait for one round.
+func (h *Handler) check(ctx context.Context) []string {
+	h.last.Lock()
+	defer h.last.Unlock()
+	if !h.last.at.IsZero() && time.Since(h.last.at) < h.fresh {
+		return h.last.failed
+	}
+	h.last.failed = h.round(ctx)
+	h.last.at = time.Now()
+	return h.last.failed
+}
+
+// round runs every check at once, each for at most h.timeout, and returns
+// those that failed.
+func (h *Handler) round(ctx context.Context) []string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.timeout)
 	defer cancel()
 	// Buffered: a check that ignores ctx finishes later without blocking.
 	results := make(chan result, len(h.names))
@@ -94,12 +132,8 @@ collect:
 			failed = append(failed, name)
 		}
 	}
-	h.note(r.Context(), errs)
-	if len(failed) > 0 {
-		httpjson.Error(w, r, http.StatusServiceUnavailable, problem.CodeNotReady, "not ready: "+strings.Join(failed, ", "))
-		return
-	}
-	httpjson.Write(w, r, http.StatusOK, map[string]string{"status": "ready"})
+	h.note(ctx, errs)
+	return failed
 }
 
 // note logs each check whose state changed since the last request: probes

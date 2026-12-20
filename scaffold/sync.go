@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1168,26 +1170,69 @@ func (g depGraph) order() ([]string, error) {
 func (p *project) sync() error {
 	p.produced = map[string]bool{}
 	defer func() { p.produced = nil }()
+	before, err := p.syncedBy()
+	if err != nil {
+		return err
+	}
 	if err := p.generateAll(); err != nil {
+		return err
+	}
+	if err := p.recordSync(before); err != nil {
 		return err
 	}
 	return p.collectGarbage()
 }
 
-func (p *project) generateAll() error {
-	tenant, err := p.tenancyName()
+// syncedFile is where sync records the scaffold release that ran it last.
+func (p *project) syncedFile() string { return p.file("internal", "root", "scaffold_gen.go") }
+
+// syncedLine is the line of syncedFile naming the release.
+var syncedLine = regexp.MustCompile(`(?m)^// Synced by scaffold (v\S+)\.$`)
+
+// changelogURL is where each release's changes are, and what to change by
+// hand after it.
+const changelogURL = "https://github.com/rdmnl/trellis/blob/main/CHANGELOG.md"
+
+// syncedBy returns the scaffold release that last synced the project, or ""
+// when none recorded it.
+func (p *project) syncedBy() (string, error) {
+	src, err := os.ReadFile(p.syncedFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
+		return "", err
+	}
+	if m := syncedLine.FindSubmatch(src); m != nil {
+		return string(m[1]), nil
+	}
+	return "", nil
+}
+
+// recordSync records this scaffold's release as the one that synced the
+// project, and, when another release did before, says where to read what
+// changed since. A build that is no release records nothing, and keeps what
+// a release recorded.
+func (p *project) recordSync(before string) error {
+	now := releaseVersion()
+	if now == "" {
+		if before != "" {
+			p.produced[p.syncedFile()] = true
+		}
+		return nil
+	}
+	src := genHeader + "package root\n\n// Synced by scaffold " + now + ".\n"
+	if err := p.writeGenerated(p.syncedFile(), []byte(src)); err != nil {
 		return err
 	}
-	p.tenant = tenant
-	if tenant == "" {
-		p.registry = ""
-	} else if p.registry == "" {
-		if p.registry, err = p.tenantRegistry(); err != nil {
-			return err
-		}
+	if before != "" && before != now {
+		p.changes = append(p.changes, fmt.Sprintf("upgraded  from scaffold %s to %s: do what each release after %s says under Migrate by hand, %s", before, now, before, changelogURL))
 	}
-	if p.gate, err = p.tenantGate(); err != nil {
+	return nil
+}
+
+func (p *project) generateAll() error {
+	if err := p.readTenancy(); err != nil {
 		return err
 	}
 	if err := p.writeOverlay("base"); err != nil {
@@ -1200,40 +1245,93 @@ func (p *project) generateAll() error {
 	if err := p.checkIDs(); err != nil {
 		return err
 	}
-	pg, auth := p.postgres(), p.auth()
-	if tenant != "" && (!pg || !auth) {
-		return fmt.Errorf("tenancy (internal/kernel/%s) needs postgres and auth enabled", tenant)
+	caps, err := p.syncCapabilities(mods)
+	if err != nil {
+		return err
+	}
+	w, err := p.syncModules(mods, caps)
+	if err != nil {
+		return err
+	}
+	d, withStore, err := p.wire(w, caps)
+	if err != nil {
+		return err
+	}
+	return p.syncRoot(d, mods, withStore, caps)
+}
+
+// readTenancy reads the project's tenancy: the word for a tenant, the
+// registry module and whether the tenant gate is on.
+func (p *project) readTenancy() error {
+	tenant, err := p.tenancyName()
+	if err != nil {
+		return err
+	}
+	p.tenant = tenant
+	if tenant == "" {
+		p.registry = ""
+	} else if p.registry == "" {
+		if p.registry, err = p.tenantRegistry(); err != nil {
+			return err
+		}
+	}
+	p.gate, err = p.tenantGate()
+	return err
+}
+
+// capabilities are what the project has enabled.
+type capabilities struct {
+	tenant                               string
+	postgres, auth, storage, sentry, api bool
+}
+
+// syncCapabilities checks the enabled capabilities go together and writes
+// each one's shared code.
+func (p *project) syncCapabilities(mods []string) (capabilities, error) {
+	c := capabilities{tenant: p.tenant, postgres: p.postgres(), auth: p.auth(), storage: p.storage(), sentry: p.sentry(), api: p.openapi()}
+	if c.tenant != "" && (!c.postgres || !c.auth) {
+		return c, fmt.Errorf("tenancy (internal/kernel/%s) needs postgres and auth enabled", c.tenant)
 	}
 	if p.registry != "" && !slices.Contains(mods, p.registry) {
-		return fmt.Errorf("the module listing the %ss, %s (internal/root/tenants_gen.go), does not exist: make another the registry with scaffold tenants <module>",
-			tenant, p.registry)
+		return c, fmt.Errorf("the module listing the %ss, %s (internal/root/tenants_gen.go), does not exist: make another the registry with scaffold tenants <module>",
+			c.tenant, p.registry)
 	}
-	if auth {
-		if err := p.writeOverlay("auth"); err != nil {
-			return err
+	for _, o := range []struct {
+		on   bool
+		name string
+	}{{c.auth, "auth"}, {c.storage, "storage"}, {c.sentry, "sentry"}, {c.api, "openapi"}} {
+		if !o.on {
+			continue
+		}
+		if err := p.writeOverlay(o.name); err != nil {
+			return c, err
 		}
 	}
-	objStore := p.storage()
-	if objStore {
-		if err := p.writeOverlay("storage"); err != nil {
-			return err
-		}
-	}
-	errReports := p.sentry()
-	if errReports {
-		if err := p.writeOverlay("sentry"); err != nil {
-			return err
-		}
-	}
-	specs := p.openapi()
-	if specs {
-		if err := p.writeOverlay("openapi"); err != nil {
-			return err
-		}
+	if c.api {
 		if err := p.syncOpenAPI(); err != nil {
-			return err
+			return c, err
 		}
 	}
+	return c, nil
+}
+
+// wiring is what the modules' directories say the root wires: which
+// modules have what, and who needs whom.
+type wiring struct {
+	objMods, ticketMods, sharedMods, watchMods, crossMods, cliMods map[string]bool
+	listMods, queueMods, dbMods, storeMods, setMods                map[string]bool
+	g                                                              depGraph
+	relays                                                         bool
+	gateways                                                       map[string][]adapterNew
+	n                                                              needs
+	serving, working                                               []string
+	sharedFromPlatform                                             map[string]bool
+}
+
+// syncModules regenerates each module's files, and returns what the root
+// wires of them.
+func (p *project) syncModules(mods []string, c capabilities) (*wiring, error) {
+	tenant, pg, auth, objStore, errReports := c.tenant, c.postgres, c.auth, c.storage, c.sentry
 	objMods := map[string]bool{}
 	ticketMods := map[string]bool{}
 	sharedMods := map[string]bool{} // the modules whose jobs share a limit
@@ -1259,19 +1357,19 @@ func (p *project) generateAll() error {
 	for _, m := range mods {
 		info, err := p.inspect(m, mods)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(info.jobs) > 0 && !pg {
-			return fmt.Errorf("module %s declares jobs (Run… methods of its Service), which need enable postgres", m)
+			return nil, fmt.Errorf("module %s declares jobs (Run… methods of its Service), which need enable postgres", m)
 		}
 		for _, j := range info.jobs {
 			switch {
 			case !j.PerTenant:
 				continue
 			case tenant == "":
-				return fmt.Errorf("module %s: job %s runs per tenant (%sPerTenant), which needs scaffold enable tenancy", m, j.Name, j.Name)
+				return nil, fmt.Errorf("module %s: job %s runs per tenant (%sPerTenant), which needs scaffold enable tenancy", m, j.Name, j.Name)
 			case p.registry == "":
-				return fmt.Errorf("module %s: job %s runs once for every %s, listed by a registry module's Tenants: make one the registry with scaffold tenants <module>",
+				return nil, fmt.Errorf("module %s: job %s runs once for every %s, listed by a registry module's Tenants: make one the registry with scaffold tenants <module>",
 					m, j.Name, tenant)
 			}
 		}
@@ -1330,7 +1428,7 @@ func (p *project) generateAll() error {
 			}
 			for _, s := range o.Fields {
 				if err := checkSharedRead(s, varOf, platformOf); err != nil {
-					return seeDocs("config", err)
+					return nil, seeDocs("config", err)
 				}
 				if _, ok := sharedPlatform[s.Var]; ok {
 					sharedFromPlatform[s.Var] = true
@@ -1347,22 +1445,22 @@ func (p *project) generateAll() error {
 				testFields = append(slices.Clone(info.settings.Fields), testFields...)
 			}
 			if err := p.ensureTestEnv(m, testFields); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if info.objects && !objStore {
-			return fmt.Errorf("module %s has an objects adapter, which keeps its objects in the object store: scaffold enable storage", m)
+			return nil, fmt.Errorf("module %s has an objects adapter, which keeps its objects in the object store: scaffold enable storage", m)
 		}
 		objMods[m] = info.objects
 		if info.tickets {
 			if tenant == "" {
-				return fmt.Errorf("module %s seals tickets (internal/app/tickets.go), which bring work back to the tenant they were sealed in: enable tenancy", m)
+				return nil, fmt.Errorf("module %s seals tickets (internal/app/tickets.go), which bring work back to the tenant they were sealed in: enable tenancy", m)
 			}
 			ticketMods[m] = true
 		}
 		if info.jobStats {
 			if !pg {
-				return fmt.Errorf("module %s reads the job queues (internal/app/jobstats.go), which are PostgreSQL's: scaffold enable postgres", m)
+				return nil, fmt.Errorf("module %s reads the job queues (internal/app/jobstats.go), which are PostgreSQL's: scaffold enable postgres", m)
 			}
 			watchMods[m] = true
 		}
@@ -1371,18 +1469,31 @@ func (p *project) generateAll() error {
 		}
 		scopes, err := p.scopesOf(m)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(scopes) > 0 && !auth {
-			return fmt.Errorf("module %s declares scopes (%s), which the auth middleware checks: enable auth", m, scopes[0].Value)
+			return nil, fmt.Errorf("module %s declares scopes (%s), which the auth middleware checks: enable auth", m, scopes[0].Value)
 		}
 		if err := p.syncModule(info, dbMods[m]); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return &wiring{objMods: objMods, ticketMods: ticketMods, sharedMods: sharedMods, watchMods: watchMods, crossMods: crossMods, cliMods: cliMods,
+		listMods: listMods, queueMods: queueMods, dbMods: dbMods, storeMods: storeMods, setMods: setMods, g: g, relays: relays, gateways: gateways,
+		n: n, serving: serving, working: working, sharedFromPlatform: sharedFromPlatform}, nil
+}
+
+// wire orders the modules and returns what the root's templates see, and
+// the modules with a store, in order.
+func (p *project) wire(w *wiring, c capabilities) (data, []string, error) {
+	tenant, pg, auth, objStore, errReports, specs := c.tenant, c.postgres, c.auth, c.storage, c.sentry, c.api
+	g, dbMods, storeMods, objMods, listMods, cliMods, n := w.g, w.dbMods, w.storeMods, w.objMods, w.listMods, w.cliMods, w.n
+	serving, working := w.serving, w.working
+	relays, queueMods, setMods, gateways := w.relays, w.queueMods, w.setMods, w.gateways
+	ticketMods, watchMods, sharedMods, crossMods, sharedFromPlatform := w.ticketMods, w.watchMods, w.sharedMods, w.crossMods, w.sharedFromPlatform
 	order, err := g.order()
 	if err != nil {
-		return err
+		return data{}, nil, err
 	}
 	var withStore []string
 	for _, m := range order {
@@ -1395,7 +1506,7 @@ func (p *project) generateAll() error {
 	}
 	if tenant != "" {
 		if err := p.syncTenancy(withStore); err != nil {
-			return err
+			return data{}, nil, err
 		}
 	}
 	for m, ok := range objMods {
@@ -1418,6 +1529,13 @@ func (p *project) generateAll() error {
 	for _, v := range slices.Sorted(maps.Keys(sharedFromPlatform)) {
 		d.SharedPlatform = append(d.SharedPlatform, sharedVar{v, sharedPlatform[v].field})
 	}
+	return d, withStore, nil
+}
+
+// syncRoot writes the root's generated files, then those read from every
+// other file.
+func (p *project) syncRoot(d data, mods, withStore []string, c capabilities) error {
+	pg, auth := c.postgres, c.auth
 	root := func(name string) string { return p.file("internal", "root", name) }
 	if err := p.generate(root("modules_gen.go"), "root", tmplRootGen, d); err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -153,5 +154,147 @@ func TestSQLCode(t *testing.T) {
 		if got := sqlAlias([]byte(code), "orders"); got != want {
 			t.Errorf("sqlAlias(%q) = %t, want %t", code, got, want)
 		}
+	}
+}
+
+// TestAPanickingCommandChangesNothing: a command that panics leaves the
+// project as it was, then panics on.
+func TestAPanickingCommandChangesNothing(t *testing.T) {
+	p := newProject(t)
+	before := snapshot(t, p.root)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		_ = p.atomically(func() error { //nolint:errcheck // it panics
+			if err := p.newModule("orders"); err != nil {
+				t.Fatal(err)
+			}
+			panic("half done")
+		})
+	}()
+	if after := snapshot(t, p.root); !maps.Equal(before, after) {
+		t.Error("the project is not as it was before the command that panicked")
+	}
+}
+
+// TestAddingAStoreAgainKeepsItsPort: a store adapter removed by hand, its
+// Store port kept, is added again without a second port; and a declaration
+// a command would add a second time is refused, not left to fail the build.
+func TestAddingAStoreAgainKeepsItsPort(t *testing.T) {
+	p := newProject(t)
+	if err := p.newModule("orders"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.addAdapter("orders", "store"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(p.moduleFile("orders", "internal", "adapter", "store")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.addAdapter("orders", "store"); err != nil {
+		t.Fatal(err)
+	}
+	ports := p.moduleFile("orders", "internal", "app", "ports.go")
+	src, err := os.ReadFile(ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "type Store interface"); n != 1 {
+		t.Errorf("ports.go declares Store %d times, want once", n)
+	}
+	err = p.appendTo(ports, "storeport", tmplStorePort, data{Imp: p.modPath, M: "orders"})
+	if err == nil || !strings.Contains(err.Error(), "declared already") {
+		t.Errorf("adding Store a second time: %v, want it refused", err)
+	}
+}
+
+// TestSyncKeepsAFileTakenOver: a generated file whose header was removed is
+// the developer's: sync keeps it, says so, and does not remove it.
+func TestSyncKeepsAFileTakenOver(t *testing.T) {
+	p := newProject(t)
+	name := p.file("internal", "root", "platform_gen.go")
+	src, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := strings.TrimPrefix(string(src), genHeader) + "\n// Mine now.\n"
+	if err := os.WriteFile(name, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.changes = nil
+	if err := p.sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(name); err != nil || string(got) != mine {
+		t.Errorf("sync changed a file taken over (%v)", err)
+	}
+	if !slices.ContainsFunc(p.changes, func(c string) bool { return strings.HasPrefix(c, "kept") }) {
+		t.Errorf("sync did not say it kept the file: %q", p.changes)
+	}
+}
+
+// TestInitRenamesAnyGoMod: init names the module in a go.mod written in any
+// of the forms go accepts, a quoted path and CRLF line ends included.
+func TestInitRenamesAnyGoMod(t *testing.T) {
+	p := newEmpty(t)
+	if err := os.WriteFile(p.file("go.mod"), []byte("module \"example.com/old\" // first\r\n\r\ngo 1.27.5\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := openProject(p.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.initRepo("github.com/acme/shop", "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if mod, err := readModulePath(p.file("go.mod")); err != nil || mod != "github.com/acme/shop" {
+		t.Errorf("go.mod names %q (%v), want github.com/acme/shop", mod, err)
+	}
+	if err := p.initRepo("github.com/acme/shop two", "shop"); err == nil {
+		t.Error("a module path with a space was accepted")
+	}
+}
+
+// TestSyncSaysWhatReleaseCameBefore: a release that syncs records itself,
+// and the next release that syncs says which came before and where to read
+// what to change by hand; a build that is no release keeps the record.
+func TestSyncSaysWhatReleaseCameBefore(t *testing.T) {
+	p := newProject(t)
+	was := version
+	t.Cleanup(func() { version = was })
+	syncAs := func(v string) []string {
+		t.Helper()
+		version = v
+		p.changes = nil
+		if err := p.sync(); err != nil {
+			t.Fatal(err)
+		}
+		return p.changes
+	}
+	upgraded := func(changes []string) string {
+		for _, c := range changes {
+			if strings.HasPrefix(c, "upgraded") {
+				return c
+			}
+		}
+		return ""
+	}
+	if c := upgraded(syncAs("v0.25.0")); c != "" {
+		t.Errorf("the first release to sync says %q", c)
+	}
+	if c := upgraded(syncAs("v0.25.0")); c != "" {
+		t.Errorf("the same release again says %q", c)
+	}
+	if c := upgraded(syncAs("")); c != "" || !exists(p.syncedFile()) {
+		t.Errorf("a build that is no release: says %q, record kept %v", c, exists(p.syncedFile()))
+	}
+	if c := upgraded(syncAs("v0.26.0")); !strings.Contains(c, "from scaffold v0.25.0 to v0.26.0") {
+		t.Errorf("a newer release says %q, want it to name v0.25.0", c)
+	}
+	if v, err := p.syncedBy(); err != nil || v != "v0.26.0" {
+		t.Errorf("recorded %q (%v), want v0.26.0", v, err)
 	}
 }
