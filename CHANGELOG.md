@@ -13,7 +13,7 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
-## scaffold (unreleased)
+## scaffold/v0.25.0
 
 ### Added
 
@@ -72,6 +72,8 @@ than what changed.
 - **Recording events sends one `pg_notify` per transaction**, however many
   events it records.
 
+Requires `archtest/v0.7.0`.
+
 ## scaffold/v0.24.0
 
 The initial public release of the scaffold: the generator that writes a Go
@@ -121,12 +123,20 @@ service as a modular monolith of ports and adapters, and all of its wiring.
 
 Requires `archtest/v0.6.0`.
 
-## archtest (unreleased)
+## archtest/v0.7.0
 
-Under [Changing a rule](archtest/rules.md#changing-a-rule), the fixes below
-to cgo files, packages `./...` skips and generics in rule 3 make checks find
-what they used to miss, so the release that carries them is a new major
-version.
+The fixes below to cgo files, packages `./...` skips and generics in rule 3
+make checks find what they used to miss. [Changing a
+rule](archtest/rules.md#changing-a-rule) asks a new major version for that;
+this release is a minor one instead, as only code that broke a rule
+unnoticed turns red.
+
+### Migrate by hand
+
+- If `go test ./internal/archtest` now fails on a cgo file, on an import of
+  a package under `testdata/`, `_x/` or `.x/`, or on another module's
+  contract interface given to a generic of your own, fix the code as the
+  failure says.
 
 ### Fixed
 
