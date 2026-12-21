@@ -13,6 +13,16 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## scaffold (unreleased)
+
+### Fixed
+
+- **A `worker` process is ready again with `AUTH_JWKS_URL`.** Since
+  v0.25.0 its `/readyz` waited for signing keys that only a process serving
+  the routes fetches, and answered 503 `not ready: auth` for as long as it
+  ran, stalling rolling updates. The `auth` check is now only in the
+  readiness of `api` and `all` processes, which verify tokens.
+
 ## scaffold/v0.25.0
 
 ### Added

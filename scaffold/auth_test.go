@@ -330,6 +330,98 @@ func TestRoutes(t *testing.T) {
 		t.Error("a second sync changed files")
 	}
 
+	// Keys from the issuer's JWKS URL: a worker, which serves no routes and
+	// so fetches no keys, is ready all the same; an api process once it
+	// has them.
+	write(p.file("internal", "root", "platform_gen_test.go"), `package root
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/acme/shop/internal/platform/auth/authtest"
+)
+
+func TestReadyWithJWKS(t *testing.T) {
+	for _, process := range []string{"worker", "api"} {
+		t.Run(process, func(t *testing.T) {
+			cfg := ConfigForTest(t, Set("PROCESS", process))
+			// The issuer's key set: its public key, as a JWK.
+			block, _ := pem.Decode([]byte(cfg.Platform.Auth.PublicKey))
+			if block == nil {
+				t.Fatal("authtest's public key is not PEM")
+			}
+			pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ec, ok := pub.(*ecdsa.PublicKey)
+			if !ok {
+				t.Fatalf("authtest's public key is a %T", pub)
+			}
+			point, err := ec.Bytes() // 0x04 || X || Y
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := (len(point) - 1) / 2
+			b64 := base64.RawURLEncoding.EncodeToString
+			body, err := json.Marshal(map[string]any{"keys": []map[string]string{{
+				"kty": "EC", "crv": "P-256", "kid": authtest.KeyID, "alg": "ES256", "use": "sig",
+				"x": b64(point[1 : 1+n]), "y": b64(point[1+n:]),
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if _, err := w.Write(body); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer issuer.Close()
+			cfg.Platform.Auth.PublicKey = ""
+			cfg.Platform.Auth.JWKSURL = issuer.URL
+
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- runOn(ctx, cfg, slog.New(slog.DiscardHandler), ln) }()
+			defer func() {
+				stop()
+				if err := <-done; err != nil {
+					t.Errorf("runOn: %v", err)
+				}
+			}()
+			code := 0
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				resp, err := http.Get("http://" + ln.Addr().String() + "/readyz")
+				if err != nil {
+					continue
+				}
+				resp.Body.Close()
+				if code = resp.StatusCode; code == http.StatusOK {
+					return
+				}
+			}
+			t.Errorf("PROCESS=%s: GET /readyz = %d, want 200", process, code)
+		})
+	}
+}
+`)
+
 	goCmd(t, p.root, "build", "./...")
 	goCmd(t, p.root, "vet", "./...")
 	goCmd(t, p.root, "test", "-count=1", "./...")

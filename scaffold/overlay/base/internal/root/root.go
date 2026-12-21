@@ -287,7 +287,9 @@ func build(ctx context.Context, cfg Config, logger *slog.Logger) (*service, erro
 		mods.close()
 		return nil, err
 	}
-	if authReady != nil {
+	// Only a process serving the routes fetches the issuer's keys (serving)
+	// and verifies tokens with them: a worker's readiness waits on neither.
+	if authReady != nil && cfg.Process.serves() {
 		mods.ready["auth"] = authReady
 	}
 	readyz := readiness.New(mods.ready, logger)
