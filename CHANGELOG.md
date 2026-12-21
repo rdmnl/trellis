@@ -13,7 +13,7 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
-## scaffold (unreleased)
+## scaffold (scaffold/v0.25.2)
 
 ### Fixed
 
