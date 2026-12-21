@@ -13,6 +13,21 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## scaffold/v0.25.4
+
+### Changed
+
+- **Error reports sent to Sentry are scrubbed of personal data.** Before an
+  event is sent, its message, every error in the exception's chain and every
+  text in its `log` context lose what could identify a customer: a URL keeps
+  only its scheme, host and port (`https://zoom.us/[redacted]`), with its
+  user info, path, query and fragment dropped; an email address becomes
+  `[email]`; a bearer token or a JWT becomes `[token]`. A value of another
+  kind than a string, a number, a boolean, a duration or a time (a struct,
+  a `fmt.Stringer`, a `[]byte`) is sent as scrubbed text. What the service
+  logs itself is unchanged. See [Errors in
+  Sentry](scaffold/README.md#errors-in-sentry).
+
 ## scaffold/v0.25.3
 
 ### Fixed

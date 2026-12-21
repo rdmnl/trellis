@@ -1955,6 +1955,30 @@ where it runs and the build (by default, the binary's version: see
 A bad DSN stops the service at start, with every other configuration
 problem; events not sent yet are sent before the process exits.
 
+Sentry is outside the region the service's data stays in, so an event
+carries no customer content or personal data. Before it is sent, its
+message, the text of every error in the exception's chain and every text in
+its `log` context are scrubbed, always; the record the service logs itself
+is not:
+
+- **A URL** (any `scheme://`, quoted or not) keeps its scheme, host and
+  port, so the event still says which service failed; its user info is
+  dropped, and a path, query or fragment becomes `/[redacted]`:
+  `Get "https://zoom.us/[redacted]": EOF`.
+- **An email address** becomes `[email]`.
+- **A token**: what follows `Bearer`, and a JWT (base64url parts joined by
+  dots, the first starting `ey`), become `[token]`. Hosts and other dotted
+  names stay as they are.
+
+Keys, tags, levels, the trace, numbers, booleans, durations and times are
+sent as they are, and so are a `request_id` and IDs, which none of the
+above matches. A string is scrubbed, and so is each element of a `[]string`.
+Any other value is sent as scrubbed text: an error its `Error()`, a
+`fmt.Stringer` (a `*url.URL`) its `String()`, a `[]byte` its bytes, a
+struct, map or other slice as `%+v` writes it. So keep content out of what
+you log at ERROR all the same: free text, such as a transcript or a name,
+matches none of the above and is sent.
+
 So reporting an error is logging it, once, where it is handled, as above:
 a failed request (`httpjson.ServerError`), an event handler failing on the
 in-process bus, a job (or an inbox delivery) River gives up on, a panic in a

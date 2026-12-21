@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -148,5 +150,135 @@ func TestMessageWithoutError(t *testing.T) {
 	}
 	if _, ok := e.Contexts["trace"]; ok {
 		t.Error("an event logged outside a span has a trace context")
+	}
+}
+
+// TestScrub: what leaves for Sentry keeps no URL path, query or user info,
+// no email and no token, and the rest as it is.
+func TestScrub(t *testing.T) {
+	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+	for in, want := range map[string]string{
+		// URLs: scheme, host and port, whatever the scheme, quoted or not.
+		`Get "https://zoom.us/j/123?pwd=secret": EOF`:            `Get "https://zoom.us/[redacted]": EOF`,
+		`Get \"https://zoom.us/j/123?pwd=secret\": EOF`:          `Get \"https://zoom.us/[redacted]\": EOF`,
+		"dial wss://media.example.com:8443/rooms/42#frag failed": "dial wss://media.example.com:8443/[redacted] failed",
+		"ws://10.0.0.7:9000/socket":                              "ws://10.0.0.7:9000/[redacted]",
+		"postgres://app:hunter2@db.internal:5432/shop?sslmode=x": "postgres://db.internal:5432/[redacted]",
+		"https://user@example.com":                               "https://example.com",
+		"see https://example.com/a/b).":                          "see https://example.com/[redacted]).",
+		"POST 'http://[::1]:8080/v1/x?token=abc'":                "POST 'http://[::1]:8080/[redacted]'",
+		"https://api.example.com/ is down":                       "https://api.example.com/ is down",
+		"https://api.example.com: connection refused":            "https://api.example.com: connection refused",
+		// Emails.
+		"no account for Jane.Doe+x@mail.example.co.uk, retried": "no account for [email], retried",
+		"mailto:bob@example.com":                                "mailto:[email]",
+		// Tokens.
+		"Authorization: Bearer abc123.def-456_ghi": "Authorization: Bearer [token]",
+		"invalid token " + jwt:                     "invalid token [token]",
+		"cookie=" + jwt + "; Path=/":               "cookie=[token]; Path=/",
+		// Kept.
+		"load order: not found": "load order: not found",
+		"dial tcp: lookup db.shop.svc.cluster.local: no such host": "dial tcp: lookup db.shop.svc.cluster.local: no such host",
+		"listen tcp 256.0.0.1:1: bind":                             "listen tcp 256.0.0.1:1: bind",
+		"bearer token missing":                                     "bearer token missing",
+		"4bf92f3577b34da6a3ce929d0e0e4736":                         "4bf92f3577b34da6a3ce929d0e0e4736",
+		"0193e0b1-6e2c-7c4a-9f3e-2d1c0b9a8f7e":                     "0193e0b1-6e2c-7c4a-9f3e-2d1c0b9a8f7e",
+		"":                                                         "",
+	} {
+		if got := scrub(in); got != want {
+			t.Errorf("scrub(%q)\n= %q\nwant %q", in, got, want)
+		}
+	}
+}
+
+type meeting struct {
+	Link  string
+	Count int
+}
+
+type status int
+
+// TestReportsAreScrubbed: the message, every exception of a wrapped error's
+// chain and every text in the log context reach Sentry scrubbed; keys,
+// numbers, booleans, durations, the request_id, tags and the trace as they
+// are; and the service logs the record as it was.
+func TestReportsAreScrubbed(t *testing.T) {
+	r, tr := newTest(t)
+	var out bytes.Buffer
+	logger := slog.New(r.Handler(slog.NewTextHandler(&out, nil))).With("owner", "jane@example.com")
+
+	traceID := trace.TraceID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	spanID := trace.SpanID{1, 2, 3, 4, 5, 6, 7, 8}
+	ctx := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID}))
+	link, err := url.Parse("https://zoom.us/j/123?pwd=secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := fmt.Errorf("join meeting: %w", &url.Error{Op: "Get", URL: link.String(), Err: errors.New("EOF")})
+
+	logger.ErrorContext(ctx, "bot failed for jane@example.com at https://zoom.us/j/123",
+		"error", cause,
+		"request_id", "0193e0b1-6e2c-7c4a-9f3e-2d1c0b9a8f7e",
+		"links", []string{"https://meet.google.com/abc-defg-hij", "plain"},
+		"link", link,
+		"meeting", meeting{Link: "https://zoom.us/j/9", Count: 2},
+		"payload", []byte(`{"email":"bob@example.com"}`),
+		"status", status(3),
+		"attempt", 3,
+		"retry", true,
+		"wait", 2*time.Second,
+		"nothing", nil,
+	)
+
+	e := tr.only(t)
+	if e.Message != "bot failed for [email] at https://zoom.us/[redacted]" {
+		t.Errorf("message = %q", e.Message)
+	}
+	if len(e.Exception) < 2 {
+		t.Fatalf("exceptions = %+v, want the chain of the wrapped error", e.Exception)
+	}
+	// The chain: EOF, the *url.Error, the outer error; both of the last two
+	// carry the URL.
+	scrubbed := 0
+	for _, x := range e.Exception {
+		if strings.Contains(x.Value, "pwd") || strings.Contains(x.Value, "/j/") {
+			t.Errorf("exception %s = %q", x.Type, x.Value)
+		}
+		if strings.Contains(x.Value, "https://zoom.us/[redacted]") {
+			scrubbed++
+		}
+	}
+	if scrubbed != 2 {
+		t.Errorf("%d exceptions carry the scrubbed URL, want 2: %+v", scrubbed, e.Exception)
+	}
+	if got := e.Exception[len(e.Exception)-1].Value; got != `join meeting: Get "https://zoom.us/[redacted]": EOF` {
+		t.Errorf("outer exception = %q", got)
+	}
+	want := sentrygo.Context{
+		"owner":      "[email]",
+		"error":      `join meeting: Get "https://zoom.us/[redacted]": EOF`,
+		"request_id": "0193e0b1-6e2c-7c4a-9f3e-2d1c0b9a8f7e",
+		"links":      []string{"https://meet.google.com/[redacted]", "plain"},
+		"link":       "https://zoom.us/[redacted]",
+		"meeting":    "{Link:https://zoom.us/[redacted] Count:2}",
+		"payload":    `{"email":"[email]"}`,
+		"status":     status(3),
+		"attempt":    int64(3),
+		"retry":      true,
+		"wait":       2 * time.Second,
+		"nothing":    nil,
+	}
+	if got := e.Contexts["log"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("log context\n= %#v\nwant %#v", got, want)
+	}
+	if e.Tags[ServiceTag] != "shop" || e.Tags[ProcessTag] != "api" {
+		t.Errorf("tags = %v", e.Tags)
+	}
+	if tc := e.Contexts["trace"]; tc["trace_id"] != traceID.String() || tc["span_id"] != spanID.String() {
+		t.Errorf("trace context = %v", tc)
+	}
+	// What the service logs itself is not scrubbed.
+	if s := out.String(); !strings.Contains(s, "pwd=secret") || !strings.Contains(s, "owner=jane@example.com") {
+		t.Errorf("logged:\n%s", s)
 	}
 }

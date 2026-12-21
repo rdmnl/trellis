@@ -1,7 +1,8 @@
 // Package sentry reports the service's errors to Sentry (scaffold enable
 // sentry): every record logged at ERROR or above is also sent as a Sentry
-// event, with the error it carries, its attributes and its trace. Modules
-// never call it: they return errors, and what fails is logged once, by the
+// event, with the error it carries, its attributes and its trace, scrubbed
+// of URLs' paths and queries, emails and tokens (see scrub). Modules never
+// call it: they return errors, and what fails is logged once, by the
 // platform or the root, at ERROR.
 //
 // Only this package imports the Sentry SDK, and it keeps no process-wide
@@ -150,7 +151,7 @@ func qualify(groups string, attrs []slog.Attr) []slog.Attr {
 // report sends rec as an event: the first error among its attributes as the
 // exception, with the stack it was logged from; every attribute in its log
 // context, with the request_id of ctx; the trace and span of ctx as its trace
-// context.
+// context. Its message, exceptions and log context are scrubbed first.
 func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog.Attr, groups string) {
 	attrs := slices.Clip(withAttrs) // the logger's, which other records share
 	rec.Attrs(func(a slog.Attr) bool {
@@ -161,14 +162,10 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog
 	var cause error
 	for _, a := range attrs {
 		flatten(a.Key, a.Value, func(key string, v slog.Value) {
-			if err, ok := v.Any().(error); ok && v.Kind() == slog.KindAny {
-				if cause == nil {
-					cause = err
-				}
-				extra[key] = err.Error()
-				return
+			if err, ok := v.Any().(error); ok && v.Kind() == slog.KindAny && cause == nil {
+				cause = err
 			}
-			extra[key] = v.Any()
+			extra[key] = logValue(v)
 		})
 	}
 	if id := httpjson.RequestIDOf(ctx); id != "" && extra["request_id"] == nil {
@@ -181,6 +178,7 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog
 	} else {
 		event = r.client.EventFromMessage(rec.Message, sentrygo.LevelError)
 	}
+	scrubEvent(event)
 	event.Logger = "slog"
 	if !rec.Time.IsZero() {
 		event.Timestamp = rec.Time
