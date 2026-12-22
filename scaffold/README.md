@@ -65,10 +65,10 @@ go tool scaffold module orders                     # then one module per busines
 | `docs [<topic>\|all]` | Prints this guide, as the scaffold version the project pins has it: the list of topics, one topic (`docs gateways`), or all of it. Needs no project. |
 | `sync` | Rewrites every file the scaffold owns, from its version and the directories, runs sqlc, and removes the generated files it no longer produces. Every other command runs it too. |
 
-A command that fails changes nothing: refused, or stopped half-way (no
-network to download a module), it takes back what it wrote. A file you save
-while it runs stays as you saved it. `sync` alone keeps what it has
-rewritten: run it again once its error is fixed.
+A command that fails, `sync` too, changes nothing: refused, or stopped
+half-way (no network to download a module), it takes back what it wrote. A
+file you save while it runs stays as you saved it. Fix the error and run it
+again.
 
 Names: a module is lower-case letters and digits, named after what it does
 (`orders`, `billing`). Structure words and catch-alls (`store`, `app`,

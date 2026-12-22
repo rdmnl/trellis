@@ -84,6 +84,25 @@ func TestAFailedCommandChangesNothing(t *testing.T) {
 	} {
 		refused(what, "name", args...)
 	}
+
+	// sync too, though it had files to rewrite before it failed.
+	drain := p.file("internal", "platform", "drain", "drain_gen.go")
+	src, err := os.ReadFile(drain)
+	must(err)
+	must(os.WriteFile(drain, append(src, "\n// Of an older scaffold.\n"...), 0o644))
+	unknown := p.moduleFile("orders", "internal", "adapter", "soap")
+	must(os.MkdirAll(unknown, 0o755))
+	must(os.WriteFile(filepath.Join(unknown, "soap.go"), []byte("package soap\n"), 0o644))
+	p.changes = nil
+	refused("a sync that fails", "adapter soap is not one scaffold knows", "sync")
+	if err := p.sync(); err == nil {
+		t.Error("sync passes with an unknown adapter")
+	}
+	if now, err := os.ReadFile(drain); err != nil || string(now) != string(src) {
+		t.Errorf("the sync that failed had nothing to take back (%v)", err)
+	}
+	must(os.RemoveAll(unknown))
+
 	must(p.newModule("shipping"))
 	goCmd(t, p.root, "build", "./...")
 }
