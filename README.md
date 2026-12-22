@@ -11,7 +11,8 @@
 </p>
 
 One shape for every Go service: a generator that builds the structure, and
-architecture tests that keep it.
+architecture tests that keep it. Read the docs at
+[rdmnl.github.io/trellis](https://rdmnl.github.io/trellis/).
 
 - **scaffold** writes a modular monolith of ports and adapters (modules,
   adapters, events, jobs, settings) and all of its wiring. PostgreSQL, auth,
@@ -118,6 +119,7 @@ gh release download -R rdmnl/trellis --pattern '*darwin_arm64*'
 | --- | --- |
 | [`scaffold/`](scaffold) | The generator, and the guide it prints ([`README.md`](scaffold/README.md)) |
 | [`archtest/`](archtest) | The checks, the shared lint configuration, and the rules ([`rules.md`](archtest/rules.md)) |
+| [`website/`](website) | The docs site at [rdmnl.github.io/trellis](https://rdmnl.github.io/trellis/), built from this repository's Markdown |
 
 ## Development
 

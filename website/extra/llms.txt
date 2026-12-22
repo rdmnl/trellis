@@ -1,0 +1,26 @@
+# trellis
+
+> One shape for every Go service. `scaffold` generates a modular monolith of ports and adapters (modules, adapters, events, jobs, settings) with PostgreSQL, auth, tenancy, object storage, Sentry and OpenTelemetry. `archtest` checks the architecture rules with a single `go test`, so neither people nor AI agents can drift from the shape.
+
+Install: `go get -tool github.com/rdmnl/trellis/scaffold@latest`, then `go tool scaffold init <module> <name>`. `go tool scaffold docs` prints the guide for the pinned version; prefer it over these pages when they differ.
+
+Rules for agents working in a trellis service: add modules and adapters with `go tool scaffold`, never by hand; run `go test ./...` before finishing; a failing archtest means the code must change, never the rule. Each failure names the rule, the file and line, and the fix.
+
+## Docs
+
+- [Overview](https://rdmnl.github.io/trellis/): what trellis is, its opinions, quick start
+- [Guide](https://rdmnl.github.io/trellis/guide/): every command, the shape of a service, data, auth, tenancy, jobs, configuration, observability, errors, tests
+- [Rules](https://rdmnl.github.io/trellis/rules/): every architecture rule, what passes and what fails, and which check enforces it
+- [archtest](https://rdmnl.github.io/trellis/archtest/): the archtest module
+
+## Source
+
+- [README.md](https://raw.githubusercontent.com/rdmnl/trellis/main/README.md)
+- [scaffold/README.md](https://raw.githubusercontent.com/rdmnl/trellis/main/scaffold/README.md): the full guide as Markdown
+- [archtest/rules.md](https://raw.githubusercontent.com/rdmnl/trellis/main/archtest/rules.md): the rules as Markdown
+
+## Optional
+
+- [Changelog](https://rdmnl.github.io/trellis/changelog/): every release, with "Migrate by hand" entries for breaking changes
+- [scaffold on pkg.go.dev](https://pkg.go.dev/github.com/rdmnl/trellis/scaffold)
+- [archtest on pkg.go.dev](https://pkg.go.dev/github.com/rdmnl/trellis/archtest)
