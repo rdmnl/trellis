@@ -988,7 +988,7 @@ func TestSettings(t *testing.T) {
 	write(filepath.Join(ordersApp, "settings.go"), strings.Replace(string(settings),
 		"func (s Settings) Validate() error {\n\treturn nil\n}",
 		"func (s Settings) Validate() error {\n\tif s.MaxItems > 100 {\n\t\treturn errors.New(\"MaxItems above 100\")\n\t}\n\treturn nil\n}", 1))
-	must(ensureImport(filepath.Join(ordersApp, "settings.go"), "errors"))
+	must(p.ensureImport(filepath.Join(ordersApp, "settings.go"), "errors"))
 	write(filepath.Join(ordersApp, "limits.go"),
 		"package app\n\n// MaxItems is how many items an order may have.\nfunc (s *Service) MaxItems() int { return s.ports.Settings.MaxItems }\n")
 	must(p.sync())
@@ -1139,7 +1139,7 @@ func TestGateways(t *testing.T) {
 	write(filepath.Join(app, "ports.go"), strings.Replace(string(ports),
 		"type Mailer interface {\n\t// Add the methods the Service needs, ctx first and error last.\n}",
 		"type Mailer interface {\n\tSendReceipt(ctx context.Context, r Receipt) error\n}\n\n// Receipt is what a receipt email says.\ntype Receipt struct {\n\tTo    string\n\tTotal int64\n}", 1))
-	must(ensureImport(filepath.Join(app, "ports.go"), "context"))
+	must(p.ensureImport(filepath.Join(app, "ports.go"), "context"))
 	write(filepath.Join(app, "receipts.go"), `package app
 
 import "context"

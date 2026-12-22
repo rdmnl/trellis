@@ -190,7 +190,7 @@ func (p *project) eject() error {
 	// The registry's name, and the release that last synced, which only
 	// the scaffold reads back.
 	for _, name := range []string{p.file("internal", "root", "tenants_gen.go"), p.syncedFile()} {
-		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+		if err := p.removeAll(name); err != nil {
 			return err
 		}
 	}
@@ -262,11 +262,11 @@ func (p *project) eject() error {
 		if name == f && bytes.Equal(out, src) {
 			continue
 		}
-		if err := os.WriteFile(name, out, 0o644); err != nil {
+		if err := p.writeFile(name, out); err != nil {
 			return err
 		}
 		if name != f {
-			if err := os.Remove(f); err != nil {
+			if err := p.removeAll(f); err != nil {
 				return err
 			}
 			p.note("renamed", name)
@@ -297,14 +297,14 @@ func (p *project) eject() error {
 > version in tools/archtest/golangci/VERSION.
 
 `, scaffoldVersion, archtestVersion)
-	if err := os.MkdirAll(p.file("docs"), 0o755); err != nil {
+	if err := p.mkdirAll(p.file("docs")); err != nil {
 		return err
 	}
 	if specs {
 		doc = strings.TrimSuffix(doc, "\n\n") + " After editing an API spec, run\n> `" + specByHand + "`.\n\n"
 	}
 	ejectedGuide := strings.ReplaceAll(guide, "go run "+archtestModule+"/tools/describe", "go run ./tools/archtest/tools/describe")
-	if err := os.WriteFile(p.file("docs", "architecture.md"), []byte(doc+ejectedGuide), 0o644); err != nil {
+	if err := p.writeFile(p.file("docs", "architecture.md"), []byte(doc+ejectedGuide)); err != nil {
 		return err
 	}
 	p.note("created", p.file("docs", "architecture.md"))
@@ -359,10 +359,10 @@ func (p *project) copyArchtest(src string) error {
 	local := p.modPath + "/tools/archtest"
 	write := func(rel string, b []byte) error {
 		name := filepath.Join(dst, rel)
-		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		if err := p.mkdirAll(filepath.Dir(name)); err != nil {
 			return err
 		}
-		return os.WriteFile(name, b, 0o644)
+		return p.writeFile(name, b)
 	}
 	for _, d := range archtestCopy {
 		entries, err := os.ReadDir(filepath.Join(src, d))
@@ -411,7 +411,7 @@ func (p *project) copyArchtest(src string) error {
 			return err
 		}
 		if !bytes.Equal(nb, b) {
-			if err := os.WriteFile(f, nb, 0o644); err != nil {
+			if err := p.writeFile(f, nb); err != nil {
 				return err
 			}
 		}

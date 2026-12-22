@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 )
 
@@ -30,7 +29,7 @@ func (p *project) enableStorage() error {
 	if err := p.checkArchtestTest(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(p.file("internal", "platform", "storage"), 0o755); err != nil {
+	if err := p.mkdirAll(p.file("internal", "platform", "storage")); err != nil {
 		return err
 	}
 	if err := p.goCmd(append([]string{"get"}, storageModules...)...); err != nil {

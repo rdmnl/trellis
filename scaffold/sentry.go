@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 )
 
 // sentryModules are the Sentry SDK's modules enable sentry requires, at the
@@ -25,7 +24,7 @@ func (p *project) enableSentry() error {
 	if err := p.checkArchtestTest(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(p.file("internal", "platform", "sentry"), 0o755); err != nil {
+	if err := p.mkdirAll(p.file("internal", "platform", "sentry")); err != nil {
 		return err
 	}
 	if err := p.goCmd(append([]string{"get"}, sentryModules...)...); err != nil {

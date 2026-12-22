@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -556,30 +555,13 @@ func (p *project) addSetting(m, name, typ, def string, hasDefault bool) error {
 			}
 		}
 	}
-	// A setting sync refuses leaves the module as it was.
-	created := info == nil
-	var original []byte
-	if created {
+	if info == nil {
 		if err := p.create(filepath.Join(appDir, "settings.go"), "settings", tmplSettingsFile, data{M: m}); err != nil {
 			return err
 		}
 		if info, err = settingsOf(appDir, m); err != nil {
 			return err
 		}
-	} else if original, err = os.ReadFile(info.file); err != nil {
-		return err
-	}
-	restore := func(cause error) error {
-		var err error
-		if created {
-			err = os.Remove(info.file)
-		} else {
-			err = os.WriteFile(info.file, original, 0o644)
-		}
-		if err != nil {
-			return errors.Join(cause, fmt.Errorf("restore %s: %w", info.file, err))
-		}
-		return cause
 	}
 	field := "\t// " + name + ": say what it sets"
 	if typ == "time.Duration" {
@@ -599,22 +581,19 @@ func (p *project) addSetting(m, name, typ, def string, hasDefault bool) error {
 		field = "\n" + field // a blank line between documented fields
 	}
 	out := append(append(append([]byte(nil), src[:at]...), field...), src[at:]...)
-	if err := os.WriteFile(info.file, out, 0o644); err != nil {
+	if err := p.writeFile(info.file, out); err != nil {
 		return err
 	}
 	if typ == "time.Duration" {
-		err = ensureImport(info.file, "time")
+		err = p.ensureImport(info.file, "time")
 	} else {
-		err = formatFile(info.file)
+		err = p.formatFile(info.file)
 	}
 	if err != nil {
-		return restore(err)
+		return err
 	}
 	p.note("updated", info.file)
-	if err := p.sync(); err != nil {
-		return restore(err)
-	}
-	return nil
+	return p.sync()
 }
 
 // ensureTestEnv creates module m's test-support package, <m>test, with its
@@ -766,7 +745,7 @@ func shellValue(v string) string {
 }
 
 // formatFile gofmts a Go file in place.
-func formatFile(name string) error {
+func (p *project) formatFile(name string) error {
 	src, err := os.ReadFile(name)
 	if err != nil {
 		return err
@@ -775,5 +754,5 @@ func formatFile(name string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	return os.WriteFile(name, out, 0o644)
+	return p.writeFile(name, out)
 }

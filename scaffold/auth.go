@@ -43,7 +43,7 @@ func (p *project) enableAuth() error {
 	if err := p.checkArchtestTest(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(p.file("internal", "platform", "auth"), 0o755); err != nil {
+	if err := p.mkdirAll(p.file("internal", "platform", "auth")); err != nil {
 		return err
 	}
 	// sync raises archtest to the version whose rule 23 (Restricted) the

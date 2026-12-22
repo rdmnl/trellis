@@ -58,7 +58,7 @@ func (p *project) enable(capability string) error {
 				"enable postgres before adding stores, or delete the store adapters and their Store ports first", m)
 		}
 	}
-	if err := os.MkdirAll(p.file("internal", "platform", "postgres"), 0o755); err != nil {
+	if err := p.mkdirAll(p.file("internal", "platform", "postgres")); err != nil {
 		return err
 	}
 	if err := p.create(p.file("cmd", "migrate", "main.go"), "migrate_main", tmplMigrateMain, data{Imp: p.modPath}); err != nil {
@@ -240,7 +240,7 @@ func (p *project) replaceDir(from, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := p.mkdirAll(dir); err != nil {
 		return err
 	}
 	kept := map[string]bool{}
@@ -254,7 +254,7 @@ func (p *project) replaceDir(from, dir string) error {
 		if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, b) {
 			continue
 		}
-		if err := os.WriteFile(name, b, 0o644); err != nil {
+		if err := p.writeFile(name, b); err != nil {
 			return err
 		}
 		p.note("generated", name)

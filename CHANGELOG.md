@@ -23,6 +23,11 @@ than what changed.
   each refused the event, which was logged and never delivered, while the
   publisher saw no error. Such a module now has a schema and an outbox, as
   every other that publishes.
+- **A command that fails keeps what you saved while it ran.** It put every
+  file of the project back as it was when the command began, so an edit
+  saved meanwhile was reverted, and a new file deleted. It now takes back
+  only what the command wrote. A file that you and the command both wrote
+  stays as you saved it, and the error names it.
 
 ### Changed
 

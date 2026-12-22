@@ -40,7 +40,7 @@ func (p *project) enableOpenAPI() error {
 			return err
 		}
 	}
-	if err := os.MkdirAll(p.file("internal", "platform", "openapi"), 0o755); err != nil {
+	if err := p.mkdirAll(p.file("internal", "platform", "openapi")); err != nil {
 		return err
 	}
 	if err := p.goCmd(append([]string{"get"}, openapiModules...)...); err != nil {

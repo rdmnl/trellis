@@ -32,6 +32,7 @@ type project struct {
 	root       string // directory of go.mod
 	modPath    string // module path from go.mod
 	changes    []string
+	journal    *journal        // what the running command wrote, to take back when it fails; nil outside atomically
 	produced   map[string]bool // the generated files this sync wrote or kept
 	tenant     string          // with tenancy, the word for a tenant; read by openProject, set by sync and enable tenancy
 	registry   string          // with tenancy, the module listing the tenants; set by sync, or by scaffold tenants
@@ -143,7 +144,7 @@ func (p *project) remove(name string) error {
 	if !exists(name) {
 		return nil
 	}
-	if err := os.RemoveAll(name); err != nil {
+	if err := p.removeAll(name); err != nil {
 		return err
 	}
 	p.note("removed", name)
@@ -236,7 +237,17 @@ func (p *project) goVersion() (string, error) {
 }
 
 // goCmd runs the go command in the repository.
-func (p *project) goCmd(args ...string) error {
+func (p *project) goCmd(args ...string) (err error) {
+	for _, name := range p.goFiles() {
+		if err := p.journal.before(name); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		for _, name := range p.goFiles() {
+			err = errors.Join(err, p.journal.after(name))
+		}
+	}()
 	cmd := exec.CommandContext(interrupt, "go", args...)
 	cmd.Dir = p.root
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -371,10 +382,10 @@ func (p *project) create(name, tmplName, text string, d any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+	if err := p.mkdirAll(filepath.Dir(name)); err != nil {
 		return err
 	}
-	if err := os.WriteFile(name, src, 0o644); err != nil {
+	if err := p.writeFile(name, src); err != nil {
 		return err
 	}
 	p.note("created", name)
@@ -414,7 +425,7 @@ func (p *project) appendTo(name, tmplName, text string, d any) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if err := os.WriteFile(name, src, 0o644); err != nil {
+	if err := p.writeFile(name, src); err != nil {
 		return err
 	}
 	p.note("updated", name)
@@ -467,10 +478,10 @@ func (p *project) writeGenerated(name string, src []byte) error {
 			return nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+	if err := p.mkdirAll(filepath.Dir(name)); err != nil {
 		return err
 	}
-	if err := os.WriteFile(name, src, 0o644); err != nil {
+	if err := p.writeFile(name, src); err != nil {
 		return err
 	}
 	p.note("generated", name)

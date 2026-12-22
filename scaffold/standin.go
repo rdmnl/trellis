@@ -85,7 +85,7 @@ func (p *project) addStandin(m, g string) error {
 		return err
 	}
 	for _, name := range []string{filepath.Join(dir, "standin.go")} {
-		if err := formatFile(name); err != nil {
+		if err := p.formatFile(name); err != nil {
 			return err
 		}
 	}
@@ -120,7 +120,7 @@ func (p *project) addGatewayPortTest(gwDir string, d standinData) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(name, append(append(src, '\n'), text...), 0o644); err != nil {
+	if err := p.writeFile(name, append(append(src, '\n'), text...)); err != nil {
 		return err
 	}
 	imports := []string{"testing", "log/slog", d.Imp + "/internal/modules/" + d.M + "/internal/app",
@@ -201,10 +201,10 @@ func (p *project) addImports(name string, paths ...string) error {
 		block = "\n\n" + block
 	}
 	out := append(append(append([]byte(nil), src[:from]...), block...), src[to:]...)
-	if err := os.WriteFile(name, out, 0o644); err != nil {
+	if err := p.writeFile(name, out); err != nil {
 		return err
 	}
-	return formatFile(name)
+	return p.formatFile(name)
 }
 
 // portStubs finds the interface port in the app package in dir, and writes

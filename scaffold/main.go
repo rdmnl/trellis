@@ -9,6 +9,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -115,14 +116,16 @@ func run(args []string) (err error) {
 			return err
 		}
 	} else if !exists(filepath.Join(wd, "go.mod")) {
-		if err := newGoMod(wd); err != nil {
+		var gomod []byte
+		if gomod, err = newGoMod(wd); err != nil {
 			return err
 		}
 		// An init that fails takes back the go.mod it began with, so it
 		// can be run again as the first time.
 		defer func() {
-			if err != nil {
-				err = errors.Join(err, os.Remove(filepath.Join(wd, "go.mod")))
+			name := filepath.Join(wd, "go.mod")
+			if now, readErr := os.ReadFile(name); err != nil && readErr == nil && bytes.Equal(now, gomod) {
+				err = errors.Join(err, os.Remove(name))
 			}
 		}()
 	}
@@ -321,18 +324,18 @@ func (p *project) pinSelf() error {
 }
 
 // newGoMod starts a go.mod in dir, for init to name, on the Go version
-// installed.
-func newGoMod(dir string) error {
+// installed, and returns what it wrote.
+func newGoMod(dir string) ([]byte, error) {
 	out, err := exec.CommandContext(interrupt, "go", "env", "GOVERSION").Output()
 	if err != nil {
-		return fmt.Errorf("go env GOVERSION: %w", err)
+		return nil, fmt.Errorf("go env GOVERSION: %w", err)
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) == 0 || !strings.HasPrefix(fields[0], "go1.") {
-		return fmt.Errorf("go env GOVERSION: unexpected %q", out)
+		return nil, fmt.Errorf("go env GOVERSION: unexpected %q", out)
 	}
-	gomod := "module example.com/app\n\ngo " + strings.TrimPrefix(fields[0], "go") + "\n"
-	return os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644)
+	gomod := []byte("module example.com/app\n\ngo " + strings.TrimPrefix(fields[0], "go") + "\n")
+	return gomod, os.WriteFile(filepath.Join(dir, "go.mod"), gomod, 0o644)
 }
 
 // argCount says how many arguments cmd takes, of n required, for an error:

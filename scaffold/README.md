@@ -66,8 +66,9 @@ go tool scaffold module orders                     # then one module per busines
 | `sync` | Rewrites every file the scaffold owns, from its version and the directories, runs sqlc, and removes the generated files it no longer produces. Every other command runs it too. |
 
 A command that fails changes nothing: refused, or stopped half-way (no
-network to download a module), it leaves the project as it was. `sync`
-alone keeps what it has rewritten: run it again once its error is fixed.
+network to download a module), it takes back what it wrote. A file you save
+while it runs stays as you saved it. `sync` alone keeps what it has
+rewritten: run it again once its error is fixed.
 
 Names: a module is lower-case letters and digits, named after what it does
 (`orders`, `billing`). Structure words and catch-alls (`store`, `app`,

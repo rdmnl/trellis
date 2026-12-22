@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -154,6 +155,66 @@ func TestSQLCode(t *testing.T) {
 		if got := sqlAlias([]byte(code), "orders"); got != want {
 			t.Errorf("sqlAlias(%q) = %t, want %t", code, got, want)
 		}
+	}
+}
+
+// TestAFailedCommandKeepsWhatWasSavedMeanwhile: a failed command takes back
+// what it wrote, not what the developer saved while it ran.
+func TestAFailedCommandKeepsWhatWasSavedMeanwhile(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(name, text string) {
+		t.Helper()
+		must(os.MkdirAll(filepath.Dir(name), 0o755))
+		must(os.WriteFile(name, []byte(text), 0o644))
+	}
+	must(p.newModule("orders"))
+	domain := p.moduleFile("orders", "internal", "domain", "order.go")
+	readme := p.file("README.md")
+	events := p.moduleFile("orders", "events.go")
+	save(domain, "package domain\n")
+	save(readme, "old\n")
+
+	eventsThen := ""
+	err := p.atomically(func() error {
+		must(p.addEvent("orders", "Paid"))
+		must(p.newModule("billing"))
+		save(domain, "package domain\n\n// Order is mine.\ntype Order struct{}\n") // one the command never writes
+		must(os.Remove(readme))
+		save(p.moduleFile("billing", "notes.md"), "mine\n") // in a directory the command made
+		src, err := os.ReadFile(events)                     // one the command wrote, and writes again
+		must(err)
+		eventsThen = string(src) + "\n// Mine.\n"
+		save(events, eventsThen)
+		must(p.addEvent("orders", "Shipped"))
+		return errors.New("half done")
+	})
+	if err == nil || !strings.Contains(err.Error(), "half done") || !strings.Contains(err.Error(), "internal/modules/orders/events.go") {
+		t.Errorf("the command's error is %v, want its cause and the file both wrote", err)
+	}
+	want := map[string]string{
+		domain:                              "package domain\n\n// Order is mine.\ntype Order struct{}\n",
+		events:                              eventsThen,
+		p.moduleFile("billing", "notes.md"): "mine\n",
+	}
+	for name, text := range want {
+		if got, err := os.ReadFile(name); err != nil || string(got) != text {
+			t.Errorf("%s is %q (%v), want it as it was saved: %q", p.rel(name), got, err, text)
+		}
+	}
+	if exists(readme) {
+		t.Error("a file removed while the command ran is back")
+	}
+	if entries, err := os.ReadDir(p.moduleFile("billing")); err != nil || len(entries) != 1 {
+		t.Errorf("billing holds %v (%v), want the saved file alone", entries, err)
+	}
+	if exists(p.moduleFile("orders", "internal", "adapter", "publisher")) {
+		t.Error("the command's publisher is still there")
 	}
 }
 

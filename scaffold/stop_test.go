@@ -124,8 +124,8 @@ func (s *Store) AddLine(ctx context.Context, line string) error {
 		write(handlers, string(b[:i])+"	Line string\n"+string(b[i:]))
 	}
 	edit(p.moduleFile("ledger", "internal", "adapter", "ordersevents", "linepacked.go"), "return app.OrdersLinePacked{}", "return app.OrdersLinePacked{Line: e.Line}")
-	must(formatFile(jobs))
-	must(ensureImport(jobs, "time"))
+	must(p.formatFile(jobs))
+	must(p.ensureImport(jobs, "time"))
 	must(p.sync())
 	goCmd(t, p.root, "vet", "./...")
 	bin := t.TempDir()

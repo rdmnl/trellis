@@ -120,7 +120,7 @@ func (p *project) addTenantEvents(m, tenant string) error {
 		if err := p.appendTo(name, "tenant_event", tmplTenantEvent, d); err != nil {
 			return err
 		}
-		if err := ensureImport(name, "uuid"); err != nil {
+		if err := p.ensureImport(name, "uuid"); err != nil {
 			return err
 		}
 	}
@@ -198,11 +198,11 @@ func (p *project) addServiceMethod(name, methodName, tmplName, tmpl string, d da
 	}
 	b.Write(method)
 	b.Write(src[at:])
-	if err := os.WriteFile(name, b.Bytes(), 0o644); err != nil {
+	if err := p.writeFile(name, b.Bytes()); err != nil {
 		return err
 	}
 	for _, imp := range []string{"context", "uuid"} {
-		if err := ensureImport(name, imp); err != nil {
+		if err := p.ensureImport(name, imp); err != nil {
 			return err
 		}
 	}

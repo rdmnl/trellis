@@ -49,7 +49,7 @@ func (p *project) initRepo(modPath, service string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(gomod, out, 0o644); err != nil {
+	if err := p.writeFile(gomod, out); err != nil {
 		return err
 	}
 	p.note("updated", gomod)
@@ -323,7 +323,7 @@ func (p *project) addJob(m, name, every string, perTenant bool) error {
 		return err
 	}
 	if expr != "" {
-		if err := ensureImport(file, "time"); err != nil {
+		if err := p.ensureImport(file, "time"); err != nil {
 			return err
 		}
 	}
@@ -344,7 +344,7 @@ func goDuration(d time.Duration) string {
 }
 
 // ensureImport adds an import of path to a Go file that lacks it.
-func ensureImport(name, path string) error {
+func (p *project) ensureImport(name, path string) error {
 	src, err := os.ReadFile(name)
 	if err != nil {
 		return err
@@ -379,7 +379,7 @@ func ensureImport(name, path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(name, formatted, 0o644)
+	return p.writeFile(name, formatted)
 }
 
 // addGateway gives module m a gateway to a service outside this one: a port
