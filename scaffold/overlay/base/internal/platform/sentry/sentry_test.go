@@ -320,3 +320,34 @@ func TestARequestsPathStays(t *testing.T) {
 		})
 	}
 }
+
+// refused is an error whose method needs a value: called on a nil pointer,
+// it panics.
+type refused struct{ reason string }
+
+func (r *refused) Error() string { return "refused: " + r.reason }
+
+// TestANilErrorIsReported: an error that is a nil pointer, alone or in a
+// chain, is reported as slog logs it, and does not panic what logged it.
+func TestANilErrorIsReported(t *testing.T) {
+	var none *refused
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"alone":   {none, "<nil>"},
+		"wrapped": {fmt.Errorf("charge: %w", none), fmt.Sprintf("charge: %v", none)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, tr := newTest(t)
+			slog.New(r.Handler(slog.DiscardHandler)).Error("charge failed", "error", c.err, "order", 7)
+			e := tr.only(t)
+			if e.Message != "charge failed" || len(e.Exception) == 0 || e.Exception[len(e.Exception)-1].Value != c.want {
+				t.Errorf("reported %q with %+v, want the exception %q", e.Message, e.Exception, c.want)
+			}
+			if log := e.Contexts["log"]; log["error"] != c.want || log["order"] != int64(7) {
+				t.Errorf("log context = %v, want the error %q and the other attributes", log, c.want)
+			}
+		})
+	}
+}

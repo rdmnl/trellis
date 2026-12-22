@@ -106,7 +106,7 @@ func logValue(v slog.Value) any {
 	case nil:
 		return nil
 	case error:
-		return scrub(x.Error())
+		return scrub(fmt.Sprint(x)) // Error(), and "<nil>" when it panics on a nil pointer
 	case []string:
 		out := make([]string, len(x))
 		for i, s := range x {

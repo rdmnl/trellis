@@ -62,6 +62,10 @@ only code that broke a rule unnoticed turns red.
   starting then answered every token 503, and one running did not see new
   keys and stopped trusting its old ones after a day. That key is now left
   out.
+- **Logging a nil pointer as an error does not panic with Sentry enabled.**
+  A record at ERROR whose error was a nil `*T` in an `error`, alone or
+  wrapped, panicked in the reporter, and so in the code that logged it. It is
+  now reported as `<nil>`, as `slog` logs it.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it

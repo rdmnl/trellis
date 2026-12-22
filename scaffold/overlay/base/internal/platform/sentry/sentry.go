@@ -177,7 +177,9 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog
 	}
 	var event *sentrygo.Event
 	if cause != nil {
-		event = r.client.EventFromException(cause, sentrygo.LevelError)
+		if event = r.exception(cause); event == nil {
+			event = r.exception(errors.New(fmt.Sprint(cause)))
+		}
 		event.Message = rec.Message
 	} else {
 		event = r.client.EventFromMessage(rec.Message, sentrygo.LevelError)
@@ -197,6 +199,18 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog
 		event.Contexts["trace"] = sentrygo.Context{"trace_id": sc.TraceID().String(), "span_id": sc.SpanID().String()}
 	}
 	r.client.CaptureEvent(event, nil, nil)
+}
+
+// exception is the event of err and its chain; nil when a method of an error
+// in it panics, as one called on a nil pointer may: logging an error never
+// takes down what logged it.
+func (r *Reporter) exception(err error) (event *sentrygo.Event) {
+	defer func() {
+		if recover() != nil {
+			event = nil
+		}
+	}()
+	return r.client.EventFromException(err, sentrygo.LevelError)
 }
 
 // flatten calls f with every leaf of v, under key, groups' keys joined with
