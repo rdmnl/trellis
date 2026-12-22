@@ -56,13 +56,7 @@ func (p *project) addObjects(m string) error {
 		return err
 	}
 	dir := p.moduleFile(m, "internal", "adapter", "objects")
-	if err := p.create(filepath.Join(dir, "objects.go"), "objects", tmplObjects, d); err != nil {
-		return err
-	}
-	if p.tenant != "" {
-		return p.create(filepath.Join(dir, "global.go"), "objects_global", tmplObjectsGlobal, d)
-	}
-	return nil
+	return p.create(filepath.Join(dir, "objects.go"), "objects", tmplObjects, d)
 }
 
 const tmplObjectsPort = `

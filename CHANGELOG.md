@@ -34,6 +34,10 @@ than what changed.
   delete the same rows, so once a consumer had records over 7 days old, its
   messages were handled one at a time, and could time out behind a slow
   handler. Each now skips the rows another is deleting.
+- **Tenancy can be enabled after an objects adapter.** The adapter had no
+  `global.go`, which the module's generated assembly calls, so the project no
+  longer compiled (`undefined: objects.Global`). `sync` now creates it, as it
+  does a store's.
 
 ### Changed
 

@@ -156,16 +156,10 @@ func (p *project) enableTenancy(name string) error {
 	return p.sync()
 }
 
-// declaresGlobalTables reports whether module m's store declares
-// GlobalTables, in a hand-written file.
-func (p *project) declaresGlobalTables(m string) (bool, error) {
-	return p.storeDeclares(m, "GlobalTables")
-}
-
-// storeDeclares reports whether module m's store declares function fn, in
+// declaresFunc reports whether the package in dir declares function fn, in
 // a hand-written file.
-func (p *project) storeDeclares(m, fn string) (bool, error) {
-	files, err := filepath.Glob(p.storeDir(m, "*.go"))
+func declaresFunc(dir, fn string) (bool, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return false, err
 	}
@@ -187,9 +181,9 @@ func (p *project) storeDeclares(m, fn string) (bool, error) {
 }
 
 // syncTenancy writes the tenancy capability's files: the kernel package,
-// and, in each store that has none, its GlobalTables, for the developer to
-// fill in.
-func (p *project) syncTenancy(storeMods []string) error {
+// and, in each store and objects adapter that has none, its declaration of
+// what belongs to no tenant, for the developer to fill in.
+func (p *project) syncTenancy(storeMods, objMods []string) error {
 	if err := p.writeOverlay("tenancy"); err != nil {
 		return err
 	}
@@ -198,23 +192,34 @@ func (p *project) syncTenancy(storeMods []string) error {
 		return err
 	}
 	for _, m := range storeMods {
-		ok, err := p.declaresGlobalTables(m)
-		if err != nil {
+		d.M = m
+		if err := p.ensureGlobal(p.storeDir(m), "GlobalTables", "tables", "global_tables", tmplGlobalTables, d); err != nil {
 			return err
 		}
-		if ok {
-			continue
-		}
-		if exists(p.storeDir(m, "global.go")) {
-			return fmt.Errorf("module %s: its store declares no GlobalTables, which tenancy needs: "+
-				"declare func GlobalTables() map[string]string (its tables of no %s, with why)", m, p.tenant)
-		}
+	}
+	for _, m := range objMods {
 		d.M = m
-		if err := p.create(p.storeDir(m, "global.go"), "global_tables", tmplGlobalTables, d); err != nil {
+		if err := p.ensureGlobal(p.moduleFile(m, "internal", "adapter", "objects"), "Global", "objects", "objects_global", tmplObjectsGlobal, d); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ensureGlobal writes global.go in the adapter in dir, with the function fn
+// naming the adapter's things (tables, objects) of no tenant, unless the
+// adapter declares fn already.
+func (p *project) ensureGlobal(dir, fn, things, tmplName, tmpl string, d data) error {
+	ok, err := declaresFunc(dir, fn)
+	if err != nil || ok {
+		return err
+	}
+	name := filepath.Join(dir, "global.go")
+	if exists(name) {
+		return fmt.Errorf("module %s: its %s adapter declares no %s, which tenancy needs: "+
+			"declare func %s() map[string]string (its %s of no %s, with why)", d.M, filepath.Base(dir), fn, fn, things, p.tenant)
+	}
+	return p.create(name, tmplName, tmpl, d)
 }
 
 // tenancyVars are the variables the tenancy capability reads. They are

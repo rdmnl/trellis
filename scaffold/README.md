@@ -1358,9 +1358,12 @@ with PostgreSQL.
   (only where nothing is; completing again finds the object) or
   `AbortUpload`. Every part but the last holds `storage.MinPartSize`
   (5 MiB).
-- **Objects of no tenant are declared,** in `adapter/objects/global.go`, like
-  `GlobalTables`: their keys are `<module>/_global/<name>`. An undeclared
-  object with no tenant in the context is an error (`storage.ErrNoTenant`).
+- **Objects of no tenant are declared,** in `adapter/objects/global.go`,
+  which `sync` creates, like `GlobalTables`: their keys are
+  `<module>/_global/<name>`. An undeclared object with no tenant in the
+  context is an error (`storage.ErrNoTenant`). Objects stored before tenancy
+  was enabled keep their keys, `<module>/<name>`, which no handle builds any
+  more: copy them to their new keys in the store.
 - **Large files skip the service:** `PresignGet`, `PresignPut` and
   `PresignPart` give a client a `storage.Link` (URL, method, the headers
   to send) to that one key, for at most an hour

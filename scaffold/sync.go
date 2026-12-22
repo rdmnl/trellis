@@ -103,7 +103,7 @@ func (p *project) inspect(m string, modules []string) (moduleInfo, error) {
 	info.tickets = exists(p.moduleFile(m, "internal", "app", "tickets.go"))
 	info.jobStats = exists(p.moduleFile(m, "internal", "app", "jobstats.go"))
 	if p.tenant != "" && info.store {
-		if info.crossTenant, err = p.storeDeclares(m, "CrossTenantTables"); err != nil {
+		if info.crossTenant, err = declaresFunc(p.storeDir(m), "CrossTenantTables"); err != nil {
 			return info, err
 		}
 	}
@@ -1496,7 +1496,7 @@ func (p *project) wire(w *wiring, c capabilities) (data, []string, error) {
 	if err != nil {
 		return data{}, nil, err
 	}
-	var withStore []string
+	var withStore, withObjects []string
 	for _, m := range order {
 		if !dbMods[m] {
 			delete(dbMods, m)
@@ -1504,9 +1504,12 @@ func (p *project) wire(w *wiring, c capabilities) (data, []string, error) {
 		if storeMods[m] {
 			withStore = append(withStore, m)
 		}
+		if objMods[m] {
+			withObjects = append(withObjects, m)
+		}
 	}
 	if tenant != "" {
-		if err := p.syncTenancy(withStore); err != nil {
+		if err := p.syncTenancy(withStore, withObjects); err != nil {
 			return data{}, nil, err
 		}
 	}

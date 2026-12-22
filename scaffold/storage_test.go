@@ -154,3 +154,44 @@ func goTest(dir, pkg string) *exec.Cmd {
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
 	return cmd
 }
+
+// TestTenancyAfterObjects: tenancy enabled in a project with an objects
+// adapter gives it the declaration its assembly reads, and keeps one the
+// developer wrote.
+func TestTenancyAfterObjects(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []string{"postgres", "auth", "storage"} {
+		must(p.enable(c))
+	}
+	must(p.newModule("docs"))
+	must(p.addAdapter("docs", "objects"))
+	must(p.newModule("media"))
+	must(p.addAdapter("media", "objects"))
+	objects := func(m, file string) string { return p.moduleFile(m, "internal", "adapter", "objects", file) }
+	const mine = "package objects\n\n// Global is what every workspace shares.\nfunc Global() map[string]string {\n\treturn map[string]string{\"logo.png\": \"every workspace shows it\"}\n}\n"
+	must(os.WriteFile(objects("media", "shared.go"), []byte(mine), 0o644))
+
+	must(p.enableTenancy("workspace"))
+	if !exists(objects("docs", "global.go")) {
+		t.Error("docs' objects adapter has no global.go")
+	}
+	if exists(objects("media", "global.go")) {
+		t.Error("media's objects adapter, which declares Global, got a second one")
+	}
+	// An adapter added now has one too.
+	must(p.newModule("exports"))
+	must(p.addAdapter("exports", "objects"))
+	goCmd(t, p.root, "vet", "./...")
+	checkRules(t, p.root)
+
+	must(os.WriteFile(objects("docs", "global.go"), []byte("package objects\n"), 0o644))
+	if err := p.sync(); err == nil || !strings.Contains(err.Error(), "its objects adapter declares no Global") {
+		t.Errorf("a global.go without Global: %v", err)
+	}
+}
