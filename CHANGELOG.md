@@ -13,6 +13,24 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## archtest/v0.8.0
+
+The fix below makes checks find what they used to miss. As in
+[v0.7.0](#archtestv070), this release is a minor one instead of the new major
+version that [Changing a rule](archtest/rules.md#changing-a-rule) asks for:
+only code that broke a rule unnoticed turns red.
+
+### Migrate by hand
+
+- If `go test ./internal/archtest` now fails on a package in a directory
+  named `<x>.test`, fix the code as the failure says.
+
+### Fixed
+
+- **A package in a directory named `<x>.test` is checked.** It was taken for
+  the test program that go generates for package `<x>`: one without tests of
+  its own was left out, so no rule looked at its code.
+
 ## scaffold/v0.25.4
 
 ### Fixed

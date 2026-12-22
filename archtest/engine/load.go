@@ -159,11 +159,15 @@ func Load(root string, b Build) (*Repo, error) {
 	sort.SliceStable(loaded, func(i, j int) bool {
 		return loaded[i].ForTest == "" && loaded[j].ForTest != ""
 	})
+	tested := map[string]bool{} // the packages with tests
+	for _, lp := range loaded {
+		tested[lp.ForTest] = true
+	}
 	var loadErrs []string
 	seen := map[string]bool{}
 	for _, lp := range loaded {
-		if strings.HasSuffix(lp.ID, ".test") { // the generated test main
-			continue
+		if under, ok := strings.CutSuffix(lp.ID, ".test"); ok && tested[under] {
+			continue // the test main go generated, not a package named x.test
 		}
 		base := lp.PkgPath
 		if lp.ForTest != "" {
