@@ -857,7 +857,8 @@ an outside OIDC provider does, and verifying works the same for each.
   its keys). A failed fetch keeps the keys the service has. Or
   `AUTH_PUBLIC_KEY`, a PEM or JWK public key, for local runs. A key marked for
   encryption (`use: enc`, or `key_ops` without `verify`) never verifies a
-  token.
+  token. A key the service cannot use (a curve it does not know) is left out,
+  and the others of the set are used.
 - **Every route says who may call it,** with one of four (five with
   tenancy: `auth.InTenant`, see [Tenancy](#tenancy)):
   - `auth.Required(handler, scopes...)`: a caller with the scopes; 401

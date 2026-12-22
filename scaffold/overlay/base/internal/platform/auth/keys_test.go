@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -138,6 +139,48 @@ func TestFetchKeepsOnlyKeysForVerifying(t *testing.T) {
 		if _, err := a.Verify(t.Context(), s.token(t)); !errors.Is(err, ErrInvalidToken) {
 			t.Errorf("a token of the key %s, marked for encryption: %v, want ErrInvalidToken", kid, err)
 		}
+	}
+}
+
+// TestFetchLeavesOutKeysItCannotUse: a key of a kind the service does not
+// know, or a broken one, does not keep it from the issuer's others; with no
+// other, the error says what was wrong with it.
+func TestFetchLeavesOutKeysItCannotUse(t *testing.T) {
+	good := newSigner(t, "good")
+	pub, err := json.Marshal(good.public(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, other := range map[string]string{
+		"Ed448":             `{"kty":"OKP","crv":"Ed448","kid":"n","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"}`,
+		"secp256k1":         `{"kty":"EC","crv":"secp256k1","kid":"n","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}`,
+		"no y":              `{"kty":"EC","crv":"P-256","kid":"n","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"}`,
+		"not on the curve":  `{"kty":"EC","crv":"P-256","kid":"n","x":"AAAA","y":"AAAA"}`,
+		"an unknown family": `{"kty":"AKP","alg":"ML-DSA-44","kid":"n","pub":"AAAA"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body atomic.Value
+			body.Store(`{"keys":[` + other + `,` + string(pub) + `]}`)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, body.Load())
+			}))
+			t.Cleanup(srv.Close)
+			a, err := New(Config{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "svc",
+				Algorithms: []string{"ES256"}, ScopeClaim: "scope"}, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.keys.fetch(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Verify(t.Context(), good.token(t)); err != nil {
+				t.Errorf("a token of the key the service can use: %v", err)
+			}
+			body.Store(`{"keys":[` + other + `]}`)
+			if err := a.keys.fetch(t.Context()); err == nil || !strings.Contains(err.Error(), "no RSA, EC or OKP public key") {
+				t.Errorf("a set with no key the service can use: %v", err)
+			}
+		})
 	}
 }
 

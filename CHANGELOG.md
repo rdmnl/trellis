@@ -56,6 +56,12 @@ only code that broke a rule unnoticed turns red.
   window ended over an hour ago. A key used again at that moment could be
   deleted with its new count, so the use was not counted against its limit.
   The deletion now leaves out a key that is in use.
+- **One key the service cannot use no longer costs it the issuer's others.**
+  When the key set of `AUTH_JWKS_URL` had a key of an unsupported curve
+  (Ed448, secp256k1) or a broken one, the whole set was refused: a service
+  starting then answered every token 503, and one running did not see new
+  keys and stopped trusting its old ones after a day. That key is now left
+  out.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it

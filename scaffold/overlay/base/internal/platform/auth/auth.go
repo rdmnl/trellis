@@ -202,9 +202,13 @@ func parseStatic(text string) (jwk.Set, error) {
 
 // verifyingKeys returns the public halves of the asymmetric keys in set
 // that are for verifying signatures: a key marked for encryption (use: enc,
-// or key_ops without verify) is left out. A set with none is an error.
+// or key_ops without verify) is left out. So is one the service cannot use
+// (a curve it does not know, a missing member), as RFC 7517, 5 asks: an
+// issuer that adds a key of a new kind has not taken back its others. A set
+// with none is an error.
 func verifyingKeys(set jwk.Set) (jwk.Set, error) {
 	out := jwk.NewSet()
+	var unusable []error
 	for i := range set.Len() {
 		key, _ := set.Key(i)
 		switch key.KeyType() {
@@ -220,14 +224,15 @@ func verifyingKeys(set jwk.Set) (jwk.Set, error) {
 		}
 		pub, err := jwk.PublicKeyOf(key)
 		if err != nil {
-			return nil, fmt.Errorf("a key: %w", err)
+			unusable = append(unusable, fmt.Errorf("a key: %w", err))
+			continue
 		}
 		if err := out.AddKey(pub); err != nil {
 			return nil, fmt.Errorf("a key: %w", err)
 		}
 	}
 	if out.Len() == 0 {
-		return nil, errors.New("no RSA, EC or OKP public key for verifying signatures")
+		return nil, errors.Join(slices.Insert(unusable, 0, errors.New("no RSA, EC or OKP public key for verifying signatures"))...)
 	}
 	return out, nil
 }
