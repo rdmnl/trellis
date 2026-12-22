@@ -110,11 +110,12 @@ which files are generated, and how to fix an archtest failure. Install it in
 Claude Code:
 
 ```text
-/plugin install trellis --marketplace rdmnl/trellis
+/plugin install trellis-go --marketplace rdmnl/trellis
 ```
 
-Its skill, `trellis:workflow`, loads by itself in a trellis service. The
-plugin is in [`claude-plugin/`](claude-plugin).
+Its skill, `trellis-go:workflow`, loads by itself in a trellis service. The
+plugin lives in its own repository,
+[rdmnl/trellis-plugin](https://github.com/rdmnl/trellis-plugin).
 
 ## Install
 
@@ -133,7 +134,7 @@ gh release download -R rdmnl/trellis --pattern '*darwin_arm64*'
 | --- | --- |
 | [`scaffold/`](scaffold) | The generator, and the guide it prints ([`README.md`](scaffold/README.md)) |
 | [`archtest/`](archtest) | The checks, the shared lint configuration, and the rules ([`rules.md`](archtest/rules.md)) |
-| [`claude-plugin/`](claude-plugin) | The Claude Code plugin and its skill ([`SKILL.md`](claude-plugin/skills/workflow/SKILL.md)) |
+| [`.claude-plugin/`](.claude-plugin) | The marketplace for the Claude Code plugin, which lives in [rdmnl/trellis-plugin](https://github.com/rdmnl/trellis-plugin) |
 | [`website/`](website) | The docs site at [rdmnl.github.io/trellis](https://rdmnl.github.io/trellis/), built from this repository's Markdown |
 
 ## Development

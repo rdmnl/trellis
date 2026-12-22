@@ -9,8 +9,11 @@
   },
   "plugins": [
     {
-      "name": "trellis",
-      "source": "./claude-plugin",
+      "name": "trellis-go",
+      "source": {
+        "source": "github",
+        "repo": "rdmnl/trellis-plugin"
+      },
       "description": "Work in Go services built with trellis: generate modules and adapters with the scaffold, put code where it belongs, and fix archtest failures in the code, never the rule."
     }
   ]
