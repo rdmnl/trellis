@@ -20,6 +20,8 @@ architecture tests that keep it.
 - **archtest** checks every rule in [`rules.md`](archtest/rules.md) with a
   single `go test`, so neither people nor agents can drift from the shape.
 
+![scaffold builds a service, and archtest stops an HTTP call in the domain](.github/assets/demo.gif)
+
 ## Why trellis
 
 Most project generators write a good structure once, and then it drifts: a

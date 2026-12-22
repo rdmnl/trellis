@@ -24,13 +24,16 @@ Sleep 2s
 Type "go tool scaffold adapter orders httpapi" Enter
 Sleep 2s
 Type "go test ./internal/archtest" Enter
-Sleep 30s
+Sleep 6s
 
-Type "clear" Enter
-Type "# an agent puts an HTTP call in the domain..." Enter
 Hide
-Type `sed -i 's/^package domain$/package domain\n\nimport "net\/http"\n\nvar _ = http.Get/' internal/modules/orders/internal/domain/domain.go` Enter
+Type `sed -i 's/^package domain$/package domain\n\nimport "net\/http"/' internal/modules/orders/internal/domain/domain.go` Enter
+Type `printf '\n// Status asks a remote service.\nfunc Status() int { r, _ := http.Get("https://example.com"); return r.StatusCode }\n' >> internal/modules/orders/internal/domain/domain.go` Enter
+Type "clear" Enter
 Show
+
+Type "# an agent puts an HTTP call in the orders domain:" Enter
+Type "grep -n http internal/modules/orders/internal/domain/domain.go" Enter
+Sleep 2s
 Type "go test ./internal/archtest" Enter
-Sleep 8s
-Sleep 4s
+Sleep 10s
