@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	sentrygo "github.com/getsentry/sentry-go"
@@ -166,6 +167,9 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog
 				cause = err
 			}
 			extra[key] = logValue(v)
+			if key == httpjson.PathAttr || strings.HasSuffix(key, "."+httpjson.PathAttr) {
+				extra[key] = redactedPath
+			}
 		})
 	}
 	if id := httpjson.RequestIDOf(ctx); id != "" && extra["request_id"] == nil {

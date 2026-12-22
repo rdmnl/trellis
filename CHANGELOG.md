@@ -72,7 +72,10 @@ only code that broke a rule unnoticed turns red.
   kind than a string, a number, a boolean, a duration or a time (a struct,
   a `fmt.Stringer`, a `[]byte`) is sent as scrubbed text. What the service
   logs itself is unchanged. See [Errors in
-  Sentry](scaffold/README.md#errors-in-sentry).
+  Sentry](scaffold/README.md#errors-in-sentry). A failed or panicked request's path, which
+  may hold any of these, is sent as `/[redacted]`; the record now has the
+  request's `route` too (`/orders/{id}`), in Sentry and in the service's own
+  logs.
 
 ### Migrate by hand
 

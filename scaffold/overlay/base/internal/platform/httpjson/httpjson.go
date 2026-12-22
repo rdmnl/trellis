@@ -634,8 +634,13 @@ func Status(k problem.Kind) int {
 // recorded with; no one reads it. Proxies (nginx) use the same.
 const statusClientGone = 499
 
+// PathAttr is the log attribute holding a request's path as the client sent
+// it: with its IDs, and whatever else a client puts in one (an email, an
+// invitation's token), so it stays in the service's own logs.
+const PathAttr = "path"
+
 // ServerError handles an error the client cannot act on: it logs err once,
-// here where it is handled, with the request it failed, and sends a 500
+// here where it is handled, with the request it failed and its route, and sends a 500
 // internal problem without the error's details. A request cut short
 // because its client went away is no failure of the service: it is logged
 // at INFO, and its span and metrics say 499. One whose text PostgreSQL
@@ -645,18 +650,18 @@ func ServerError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, er
 	// A request's context cancelled with no cause of its own is its
 	// client's leaving: a service that stops before it is done says so.
 	if errors.Is(context.Cause(r.Context()), context.Canceled) && errors.Is(err, context.Canceled) {
-		logger.InfoContext(r.Context(), "request abandoned by its client", "method", r.Method, "path", r.URL.Path,
+		logger.InfoContext(r.Context(), "request abandoned by its client", "method", r.Method, PathAttr, r.URL.Path,
 			"request_id", RequestID(r), "error", err)
 		w.WriteHeader(statusClientGone)
 		return
 	}
 	if notText(err) {
-		logger.WarnContext(r.Context(), "request refused: the database does not store a text of it", "method", r.Method, "path", r.URL.Path,
+		logger.WarnContext(r.Context(), "request refused: the database does not store a text of it", "method", r.Method, PathAttr, r.URL.Path,
 			"request_id", RequestID(r), "error", err)
 		Error(w, r, http.StatusBadRequest, problem.CodeMalformedRequest, "a text of the request holds U+0000, or bytes that are not UTF-8")
 		return
 	}
-	logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path,
+	logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "route", Route(r), PathAttr, r.URL.Path,
 		"request_id", RequestID(r), "error", err)
 	Error(w, r, http.StatusInternalServerError, problem.CodeInternal, "")
 }
@@ -871,7 +876,7 @@ func answerPanic(w *sentWriter, r *http.Request, id string, logger *slog.Logger)
 	if err, ok := p.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 		panic(p)
 	}
-	logger.ErrorContext(r.Context(), "request panicked", "method", r.Method, "path", r.URL.Path,
+	logger.ErrorContext(r.Context(), "request panicked", "method", r.Method, "route", Route(r), PathAttr, r.URL.Path,
 		"request_id", id, "error", fmt.Errorf("panic: %v", p), "stack", string(debug.Stack()))
 	if w.sent {
 		panic(http.ErrAbortHandler) // half an answer is no answer: the client sees it cut off

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -15,6 +17,8 @@ import (
 
 	sentrygo "github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/httpjson"
 )
 
 // transport keeps the events the client sends, in place of Sentry.
@@ -280,5 +284,39 @@ func TestReportsAreScrubbed(t *testing.T) {
 	// What the service logs itself is not scrubbed.
 	if s := out.String(); !strings.Contains(s, "pwd=secret") || !strings.Contains(s, "owner=jane@example.com") {
 		t.Errorf("logged:\n%s", s)
+	}
+}
+
+// TestARequestsPathStays: a request that fails, or panics, reaches Sentry
+// with its route and not the path the client sent, which the service logs.
+func TestARequestsPathStays(t *testing.T) {
+	for name, fail := range map[string]func(http.ResponseWriter, *http.Request, *slog.Logger){
+		"an error": func(w http.ResponseWriter, r *http.Request, l *slog.Logger) {
+			httpjson.ServerError(w, r, l, errors.New("boom"))
+		},
+		"an error, logged in a group": func(w http.ResponseWriter, r *http.Request, l *slog.Logger) {
+			httpjson.ServerError(w, r, l.WithGroup("invites"), errors.New("boom"))
+		},
+		"a panic": func(http.ResponseWriter, *http.Request, *slog.Logger) { panic("boom") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, tr := newTest(t)
+			var out bytes.Buffer
+			logger := slog.New(r.Handler(slog.NewTextHandler(&out, nil)))
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /invites/{token}", func(w http.ResponseWriter, r *http.Request) { fail(w, r, logger) })
+			httpjson.Handler(mux, httpjson.Options{Logger: logger}).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/invites/s3cret", nil))
+
+			log := fmt.Sprint(tr.only(t).Contexts["log"])
+			if strings.Contains(log, "s3cret") {
+				t.Errorf("the event carries the request's path: %s", log)
+			}
+			if !strings.Contains(log, "route:/invites/{token}") || !strings.Contains(log, "path:/[redacted]") {
+				t.Errorf("the event does not say which route failed: %s", log)
+			}
+			if !strings.Contains(out.String(), "path=/invites/s3cret") {
+				t.Errorf("the service's own log lacks the path: %s", out.String())
+			}
+		})
 	}
 }

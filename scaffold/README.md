@@ -1970,6 +1970,9 @@ is not:
   port, so the event still says which service failed; its user info is
   dropped, and a path, query or fragment becomes `/[redacted]`:
   `Get "https://zoom.us/[redacted]": EOF`.
+- **A request's path** (the attribute `path`, of any record) becomes
+  `/[redacted]`: it may hold an email or a token. The `route` beside it
+  (`/orders/{id}`) says which request failed.
 - **An email address** becomes `[email]`.
 - **A token**: what follows `Bearer`, and a JWT (base64url parts joined by
   dots, the first starting `ey`), become `[token]`. Hosts and other dotted

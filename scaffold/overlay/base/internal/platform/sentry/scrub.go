@@ -18,6 +18,8 @@ import (
 //   - A URL (any scheme://, quoted or not) keeps its scheme and host, with
 //     its port; its user info is dropped, and a path, query or fragment
 //     becomes /[redacted]: "https://zoom.us/[redacted]".
+//   - A request's path (the attribute httpjson.PathAttr) becomes
+//     /[redacted]: the route beside it says which request failed.
 //   - An email address becomes [email].
 //   - A bearer token ("Bearer <token>") and a JWT (three or more base64url
 //     parts joined by dots, the first a JSON header, so starting with ey)
@@ -28,6 +30,9 @@ var (
 	bearerPattern = regexp.MustCompile(`\b([Bb]earer|BEARER)(\s+)([A-Za-z0-9._~+/-]+=*)`)
 	jwtPattern    = regexp.MustCompile(`\bey[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{2,}(?:\.[A-Za-z0-9_-]*)+`)
 )
+
+// redactedPath replaces a path.
+const redactedPath = "/[redacted]"
 
 // urlTrailer is what may close the text around a URL rather than be part of
 // it: kept after the scrubbed URL.
@@ -58,7 +63,7 @@ func scrubURL(u string) string {
 		host = host[i+1:]
 	}
 	if path != "" && path != "/" {
-		path = "/[redacted]"
+		path = redactedPath
 	}
 	return scheme + "://" + host + path + trailer
 }
