@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Source of social-preview.png. Render: chrome --headless --hide-scrollbars --window-size=1280,640 --screenshot=social-preview.png social-preview.html -->
+<html><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: "Ubuntu Sans", "Ubuntu", "Noto Sans", sans-serif;
+    background: #ffffff;
+    display: grid; grid-template-columns: 560px 1fr; gap: 48px;
+    padding: 72px 72px 64px 80px; position: relative;
+  }
+  /* faint lattice in the background, echoing the mark */
+  body::before {
+    content: ""; position: absolute; inset: 0; z-index: 0; opacity: .07;
+    background:
+      repeating-linear-gradient(45deg,  #00ADD8 0 3px, transparent 3px 48px),
+      repeating-linear-gradient(-45deg, #00ADD8 0 3px, transparent 3px 48px);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, transparent 35%, #000 100%);
+            mask-image: linear-gradient(90deg, transparent 0%, transparent 35%, #000 100%);
+  }
+  .left, .right { position: relative; z-index: 1; }
+  .left { display: flex; flex-direction: column; justify-content: center; }
+  .brand { display: flex; align-items: center; gap: 22px; margin-bottom: 36px; }
+  .brand img { width: 112px; height: 112px; margin: -10px; }
+  .brand span { font-family: "Ubuntu", sans-serif; font-weight: 700; font-size: 88px; letter-spacing: -2px; color: #1B7FA6; }
+  h1 { font-size: 46px; line-height: 1.12; font-weight: 700; color: #111827; letter-spacing: -.5px; margin-bottom: 20px; }
+  p  { font-size: 25px; line-height: 1.4; color: #4B5563; }
+  .url { position: absolute; left: 0; bottom: 0; font-size: 22px; color: #6B7280; font-family: "Ubuntu Sans Mono", monospace; }
+  .right { display: flex; align-items: center; }
+  .term {
+    width: 100%; background: #1E1E2E; border-radius: 16px; overflow: hidden;
+    box-shadow: 0 24px 60px rgba(17,24,39,.28);
+    font-family: "Ubuntu Sans Mono", "DejaVu Sans Mono", monospace; font-size: 19px; line-height: 1.5; color: #CDD6F4;
+  }
+  .bar { background: #181825; padding: 14px 18px; display: flex; gap: 9px; }
+  .bar i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+  .code { padding: 22px 26px 26px; white-space: pre-wrap; }
+  .p { color: #89B4FA; } .c { color: #7F849C; } .ok { color: #A6E3A1; }
+  .fail { color: #F38BA8; font-weight: 700; } .fix { color: #F9E2AF; } .dim { color: #A6ADC8; }
+</style></head><body>
+  <div class="left">
+    <div class="brand"><img src="mark.svg" alt=""><span>trellis</span></div>
+    <h1>One shape for every Go&nbsp;service</h1>
+    <p>A generator that builds the structure, and architecture tests that keep people and agents from drifting.</p>
+    <div class="url">github.com/rdmnl/trellis</div>
+  </div>
+  <div class="right">
+    <div class="term">
+      <div class="bar"><i style="background:#F38BA8"></i><i style="background:#F9E2AF"></i><i style="background:#A6E3A1"></i></div>
+<div class="code"><span class="p">&gt;</span> go tool scaffold module orders
+<span class="p">&gt;</span> go test ./internal/archtest
+<span class="ok">ok</span>  <span class="dim">github.com/acme/shop/internal/archtest</span>
+<span class="c"># an agent adds an HTTP call to the domain…</span>
+<span class="p">&gt;</span> go test ./internal/archtest
+<span class="fail">--- FAIL:</span> rule 9 io  <span class="dim">domain/domain.go:6</span>
+domain package imports net/http
+<span class="fix">fix:</span> the core does no I/O: declare a port
+in app and implement it in an adapter</div>
+    </div>
+  </div>
+</body></html>
