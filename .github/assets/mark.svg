@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="trellis">
+  <defs><clipPath id="tile"><rect x="12" y="12" width="96" height="96" rx="20"/></clipPath></defs>
+  <rect x="12" y="12" width="96" height="96" rx="20" fill="#00ADD8"/>
+  <g clip-path="url(#tile)" stroke="#ffffff" stroke-width="6" stroke-linecap="round" opacity="0.95">
+    <path d="M-12 36 L60 108 M-12 -12 L108 108 M36 -12 L132 84 M84 -12 L132 36"/>
+    <path d="M132 36 L60 108 M132 -12 L12 108 M84 -12 L-12 84 M36 -12 L-12 36"/>
+  </g>
+  <path d="M60 60 C 72 44, 92 42, 98 46 C 96 60, 82 72, 60 60 Z" fill="#7BD88F" stroke="#0B5E3A" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M60 60 L84 51" stroke="#0B5E3A" stroke-width="2" stroke-linecap="round"/>
+</svg>

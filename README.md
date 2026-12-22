@@ -1,4 +1,17 @@
-# trellis
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
+    <img alt="trellis" src=".github/assets/logo.svg" width="330">
+  </picture>
+</h1>
+
+<p align="center">
+  <a href="https://pkg.go.dev/github.com/rdmnl/trellis/scaffold"><img alt="scaffold on pkg.go.dev" src="https://pkg.go.dev/badge/github.com/rdmnl/trellis/scaffold.svg"></a>
+  <a href="https://pkg.go.dev/github.com/rdmnl/trellis/archtest"><img alt="archtest on pkg.go.dev" src="https://pkg.go.dev/badge/github.com/rdmnl/trellis/archtest.svg"></a>
+  <a href="https://github.com/rdmnl/trellis/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rdmnl/trellis/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/rdmnl/trellis/releases"><img alt="Latest scaffold release" src="https://img.shields.io/github/v/release/rdmnl/trellis?filter=scaffold%2F*&label=scaffold"></a>
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/github/license/rdmnl/trellis"></a>
+</p>
 
 One shape for every Go service: a generator that builds the structure, and
 architecture tests that keep it.
@@ -9,6 +22,25 @@ architecture tests that keep it.
   OpenTelemetry is built in.
 - **archtest** checks every rule in [`rules.md`](archtest/rules.md) with a
   single `go test`, so neither people nor agents can drift from the shape.
+
+## Why trellis
+
+Most project generators write a good structure once, and then it drifts: a
+handler queries the database, a domain type makes an HTTP call, one module
+reaches into another. Code review catches some of it. When agents write much
+of the code, review catches less.
+
+trellis keeps the generator and the rules together:
+
+- **The rules run as a test.** `go test ./...` fails on the first broken rule,
+  in CI and on every machine, with no extra tool to install or forget.
+- **They can't be switched off.** A project allows exceptions only by naming
+  them in a table, each with its reason, and an exception that no longer
+  allows anything fails too, so none outlives its reason.
+- **Every failure says how to fix it**, which is what an agent needs to
+  correct itself without a human in the loop (see below).
+- **One shape for every service.** Someone who knows one trellis service
+  knows where everything is in the next.
 
 ## Opinions
 
@@ -43,6 +75,32 @@ go test ./...
 ```
 
 `go tool scaffold docs` prints the guide for the version you pinned.
+
+## With agents
+
+The archtest is the agent's guardrail. Here an agent has put an HTTP call in
+the orders module's domain, and `go test` stops it:
+
+```text
+--- FAIL: TestArchitecture (0.75s)
+    archtest_test.go:24: rule 9 io internal/modules/orders/internal/domain/domain.go:6 [internal/modules/orders/internal/domain]: domain package imports net/http, a standard library I/O package
+            fix: the core does no I/O: declare a port (an interface) in app and implement it in an adapter, which may import it
+            see: go run github.com/rdmnl/trellis/archtest/tools/describe (rule 9)
+```
+
+Each failure names the rule, the file and line, the fix, and where to read
+more, so the agent can correct itself. To set an agent up, tell it in your
+`AGENTS.md` or `CLAUDE.md`:
+
+```markdown
+This is a trellis service. Before writing code, read `go tool scaffold docs`.
+Add modules and adapters with `go tool scaffold`, never by hand.
+Run `go test ./...` before you finish; a failing archtest means the code
+must change, never the rule.
+```
+
+`go tool scaffold scopes --json` lists the service's auth scopes in a form
+agents can parse.
 
 ## Install
 
