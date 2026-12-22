@@ -1,0 +1,1 @@
+rule 23: stale Restricted entry "internal/kernel/tenant.All": nothing its In pattern "internal/modules/billing/..." matches references it

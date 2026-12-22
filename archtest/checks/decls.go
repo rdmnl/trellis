@@ -167,16 +167,33 @@ func changes(f *File, fn func(at ast.Node, v *types.Var)) {
 			if recv == nil {
 				return true
 			}
-			if _, ptrRecv := recv.Type().(*types.Pointer); !ptrRecv {
+			if _, ptrRecv := types.Unalias(recv.Type()).(*types.Pointer); !ptrRecv {
 				return true
 			}
-			if _, isPtr := coreType(info.TypeOf(n.X)).(*types.Pointer); isPtr {
+			if throughPointer(info.TypeOf(n.X), sel.Index()) {
 				return true
 			}
 			root(n, n.X)
 		}
 		return true
 	})
+}
+
+// throughPointer reports whether the receiver of a method selected on a
+// value of type t is reached through a pointer: t itself, or a field the
+// method is promoted through, which index lists (types.Selection.Index).
+func throughPointer(t types.Type, index []int) bool {
+	for i := 0; ; i++ {
+		u := coreType(t)
+		if _, ok := u.(*types.Pointer); ok {
+			return true
+		}
+		st, ok := u.(*types.Struct)
+		if !ok || i >= len(index)-1 {
+			return false
+		}
+		t = st.Field(index[i]).Type()
+	}
 }
 
 // skipC4 reports whether rules 10 to 13 skip a file: test code and generated

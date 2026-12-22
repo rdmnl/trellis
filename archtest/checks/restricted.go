@@ -111,6 +111,9 @@ func checkRestricted(r *Repo, t Tables, u *usage) []Violation {
 				if obj == nil || obj.Pkg() == nil || r.Local(obj.Pkg().Path()) == nil {
 					continue
 				}
+				if v, ok := obj.(*types.Var); ok && pkgVar(v) == nil {
+					continue // a field, which has no declaration key
+				}
 				key := objKey(r, obj)
 				entries := byKey[key]
 				if len(entries) == 0 || r.Rel(obj.Pkg().Path()) == p.Rel {

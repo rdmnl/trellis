@@ -241,7 +241,9 @@ The exported constants, variables, functions, types, fields and methods of an
 assembly package mention only predeclared types and types declared in the
 assembly package itself (whose exported fields and methods follow this same
 rule; its unexported fields may mention anything rule 1 lets an assembly
-import, and still count for rule 5), in contracts, in `kernel` packages, in
+import, and still count for rule 5, but an embedded field counts as exported
+whatever its type's name, since the type's exported fields and methods are the
+struct's own), in contracts, in `kernel` packages, in
 `platform` and `wire` packages that are not under a module's `internal/`, and
 in outside packages: the module's service reaches the composition root as a
 contract interface. An exported method of an assembly type mentions a contract
@@ -270,8 +272,9 @@ fail; outside interfaces such as telemetry providers reach a module wrapped in
 a `platform` type.
 
 What an assembly gives, the results of its exported functions and methods and,
-recursively, the exported fields of the struct types declared in the assembly
-package that these mention, mentions no type declared in a `platform` package.
+recursively, the exported and embedded fields of the struct types declared in
+the assembly package that these mention, mentions no type declared in a
+`platform` package.
 A function or method value whose function is declared in an assembly package is
 never converted to a type declared in a `platform` package. Every package-level
 type that is not test code, not an interface type and not generic, and
@@ -311,7 +314,11 @@ function or method declared in one of A's adapter packages; as a field value of
 a composite literal of a type declared in one of A's adapter packages; as an
 argument of a function declared in A's assembly package whose parameter is used
 only these ways; or compared with `nil`; or assigned to a local variable used
-only these ways.
+only these ways. A call through a local variable is a call of the functions
+the variable is set to: each is one of these, or a function literal in the
+assembly. A function that cannot be seen this way is none of these: a
+parameter, a field, a package-level variable, an element of a map, slice
+or array, a call's result.
 
 Only module M makes values of M's contract interfaces: outside M's directory,
 no expression whose type is not an interface type declared in M's contract is

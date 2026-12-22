@@ -1,0 +1,1 @@
+rule 3: the assembly of module internal/modules/orders uses a value of internal/modules/billing.Service

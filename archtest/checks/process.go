@@ -116,7 +116,10 @@ func checkProcess(r *Repo, t Tables, asg map[string]assignment, u *usage) []Viol
 					}
 				}
 			}
+			after := f.AST.Name.End() // the end of the declaration before
 			for _, d := range f.AST.Decls {
+				from := after
+				after = d.End()
 				switch d := d.(type) {
 				case *ast.FuncDecl:
 					if d.Recv == nil && d.Name.Name == "init" {
@@ -126,9 +129,13 @@ func checkProcess(r *Repo, t Tables, asg map[string]assignment, u *usage) []Viol
 					if d.Tok != token.VAR {
 						continue
 					}
+					if len(d.Specs) > 1 {
+						from = d.Pos()
+					}
 					for _, spec := range d.Specs {
 						vspec := spec.(*ast.ValueSpec)
-						embedded := hasEmbed(vspec.Doc) || (len(d.Specs) == 1 && hasEmbed(d.Doc))
+						embedded := hasEmbed(f.AST.Comments, from, vspec.Pos())
+						from = vspec.End()
 						vs = append(vs, checkVarSpec(r, t, asg, u, p, a, f, vspec, embedded, globals)...)
 					}
 				}
@@ -297,7 +304,11 @@ func withinDecl(f *File, v *types.Var, pos token.Pos) bool {
 		if !ok || v.Pos() < gd.Pos() || v.Pos() >= gd.End() {
 			continue
 		}
-		return pos >= gd.Pos() && pos < gd.End()
+		for _, spec := range gd.Specs { // each of a group's is a declaration
+			if v.Pos() >= spec.Pos() && v.Pos() < spec.End() {
+				return pos >= spec.Pos() && pos < spec.End()
+			}
+		}
 	}
 	return false
 }
@@ -356,15 +367,15 @@ func checkVarSpec(r *Repo, t Tables, asg map[string]assignment, u *usage, p *Pac
 	return vs
 }
 
-// hasEmbed reports whether doc, a declaration's doc comment, holds an
-// //go:embed directive.
-func hasEmbed(doc *ast.CommentGroup) bool {
-	if doc == nil {
-		return false
-	}
-	for _, c := range doc.List {
-		if c.Text == "//go:embed" || strings.HasPrefix(c.Text, "//go:embed ") {
-			return true
+// hasEmbed reports whether an //go:embed directive is between from, the end
+// of the declaration before a variable's, and to, the variable's: go lets
+// blank lines and other comments follow the directive.
+func hasEmbed(comments []*ast.CommentGroup, from, to token.Pos) bool {
+	for _, cg := range comments {
+		for _, c := range cg.List {
+			if c.Pos() >= from && c.Pos() < to && (c.Text == "//go:embed" || strings.HasPrefix(c.Text, "//go:embed ")) {
+				return true
+			}
 		}
 	}
 	return false

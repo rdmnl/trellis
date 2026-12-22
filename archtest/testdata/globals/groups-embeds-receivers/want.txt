@@ -1,0 +1,4 @@
+rule 12: changes the package-level variable internal/modules/orders/internal/domain.count outside its declaration
+rule 12: changes the package-level variable internal/modules/orders/internal/domain.embedded outside its declaration
+rule 12: changes the package-level variable internal/modules/orders/internal/domain.aliased outside its declaration
+rule 12: declares the package-level variable notEmbedded

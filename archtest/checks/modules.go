@@ -159,8 +159,12 @@ func assemblySurface(r *Repo, asg map[string]assignment, asm *Package) []Violati
 		switch u := n.Underlying().(type) {
 		case *types.Struct:
 			for i := 0; i < u.NumFields(); i++ {
-				if fld := u.Field(i); fld.Exported() {
+				fld := u.Field(i)
+				switch {
+				case fld.Exported():
 					check("field "+tn.Name()+"."+fld.Name(), r.Pos(fld.Pos()), fld.Type())
+				case fld.Embedded(): // its exported fields and methods are n's too
+					check("embedded field "+tn.Name()+"."+fld.Name(), r.Pos(fld.Pos()), fld.Type())
 				}
 			}
 		case *types.Interface:

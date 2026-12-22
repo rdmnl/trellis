@@ -1,0 +1,3 @@
+rule 2: exported field inner.Svc mentions internal/modules/orders/internal/app.Service
+rule 2: exported method inner.Give mentions internal/modules/orders/internal/app.Service
+rule 2: exported embedded field ByAlias.service mentions internal/modules/orders/internal/app.Service

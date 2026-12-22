@@ -88,7 +88,7 @@ func validateProcess(t Tables) []Violation {
 		}
 	}
 	for _, c := range t.ConfigReaders {
-		if err := engine.ValidDir(c.Pkg); err != nil {
+		if err := engine.ValidDir(c.Pkg); err != nil && c.Pkg != "." { // "." is the root package
 			bad("10", "config", fmt.Sprintf("ConfigReaders entry %q: %v", c.Pkg, err), "give the package's exact path")
 		}
 		why("ConfigReaders", c.Pkg, c.Why)

@@ -1,0 +1,2 @@
+rule 2: field parts.Bus gives internal/platform/bus.Bus, a platform type
+rule 2: field Aliased.shared gives internal/platform/bus.Bus, a platform type

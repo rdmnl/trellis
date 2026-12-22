@@ -179,22 +179,15 @@ func assemblyFileFlow(r *Repo, t Tables, asg map[string]assignment, mod int, asm
 	inAssembly := func(obj types.Object) bool {
 		return obj != nil && obj.Pkg() == asm.Types
 	}
-	// callee is the function or method a call calls, or nil.
-	callee := func(call *ast.CallExpr) types.Object {
-		switch fn := unparen(call.Fun).(type) {
-		case *ast.Ident:
-			return info.Uses[fn]
-		case *ast.SelectorExpr:
-			return info.Uses[fn.Sel]
-		case *ast.IndexExpr: // explicit instantiation
-			if id, ok := fn.X.(*ast.Ident); ok {
-				return info.Uses[id]
-			}
-			if sel, ok := fn.X.(*ast.SelectorExpr); ok {
-				return info.Uses[sel.Sel]
-			}
+	vars := localVars(f)
+	// calls reports whether call calls a function or method that in accepts,
+	// by its name or through a local variable that holds nothing else but,
+	// when literals is set, function literals: they are assembly code.
+	calls := func(call *ast.CallExpr, literals bool, in func(types.Object) bool) bool {
+		if _, ok := unparen(call.Fun).(*ast.FuncLit); ok {
+			return false
 		}
-		return nil
+		return vars.holdsOnly(call.Fun, literals, in)
 	}
 	isArg := func(call *ast.CallExpr, e ast.Node) bool {
 		for _, a := range call.Args {
@@ -238,7 +231,7 @@ func assemblyFileFlow(r *Repo, t Tables, asg map[string]assignment, mod int, asm
 			node, parent = up(u)
 		}
 		if call, ok := parent.(*ast.CallExpr); ok && isArg(call, node) {
-			return inAdapter(callee(call))
+			return calls(call, false, inAdapter)
 		}
 		return false
 	}
@@ -270,8 +263,9 @@ func assemblyFileFlow(r *Repo, t Tables, asg map[string]assignment, mod int, asm
 		switch p := parent.(type) {
 		case *ast.CallExpr:
 			if isArg(p, node) {
-				c := callee(p)
-				allowed = info.Types[p.Fun].IsValue() && (inAdapter(c) || inAssembly(c))
+				allowed = info.Types[p.Fun].IsValue() && calls(p, true, func(fn types.Object) bool {
+					return inAdapter(fn) || inAssembly(fn)
+				})
 			}
 		case *ast.KeyValueExpr:
 			if p.Value == node {
@@ -314,4 +308,135 @@ func assemblyFileFlow(r *Repo, t Tables, asg map[string]assignment, mod int, asm
 		return true
 	})
 	return vs
+}
+
+// locals are what a file's local variables are set to, as far as its
+// assignments show it.
+type locals struct {
+	info *types.Info
+	// declared are the variables := or var declares: any other, such as a
+	// parameter, starts with a value nothing here shows.
+	declared map[*types.Var]bool
+	// values are the values each variable is given.
+	values map[*types.Var][]ast.Expr
+	// unseen are the variables also set in a way values does not show: from
+	// a call's several results, by a range, through a pointer.
+	unseen map[*types.Var]bool
+}
+
+func localVars(f *File) locals {
+	ls := locals{info: f.Info, declared: map[*types.Var]bool{}, values: map[*types.Var][]ast.Expr{}, unseen: map[*types.Var]bool{}}
+	local := func(e ast.Expr) *types.Var {
+		id, ok := unparen(e).(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		v, _ := f.Info.ObjectOf(id).(*types.Var)
+		return v
+	}
+	set := func(v *types.Var, i, n int, values []ast.Expr) {
+		switch {
+		case v == nil:
+		case len(values) == n:
+			ls.values[v] = append(ls.values[v], values[i])
+		case len(values) > 0:
+			ls.unseen[v] = true
+		}
+	}
+	ast.Inspect(f.AST, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for i, l := range n.Lhs {
+				v := local(l)
+				if id, ok := l.(*ast.Ident); ok && f.Info.Defs[id] != nil {
+					ls.declared[v] = true
+				}
+				set(v, i, len(n.Lhs), n.Rhs)
+			}
+		case *ast.ValueSpec:
+			for i, id := range n.Names {
+				v := local(id)
+				if v != nil && pkgVar(v) == nil {
+					ls.declared[v] = true
+				}
+				set(v, i, len(n.Names), n.Values)
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{n.Key, n.Value} {
+				if v := local(e); v != nil {
+					ls.unseen[v] = true
+				}
+			}
+		case *ast.UnaryExpr:
+			if v := local(n.X); n.Op == token.AND && v != nil {
+				ls.unseen[v] = true
+			}
+		case *ast.SelectorExpr: // a method on *T takes the variable's address
+			sel := f.Info.Selections[n]
+			if v := local(n.X); v != nil && sel != nil && sel.Kind() == types.MethodVal {
+				if recv := sel.Obj().(*types.Func).Signature().Recv(); recv != nil {
+					if _, ptr := types.Unalias(recv.Type()).(*types.Pointer); ptr {
+						ls.unseen[v] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return ls
+}
+
+// holdsOnly reports whether the func value e is a function or method in
+// accepts, a function literal when literals is set, or a local variable
+// only ever set to such values and nil.
+func (ls locals) holdsOnly(e ast.Expr, literals bool, in func(types.Object) bool) bool {
+	seen := map[*types.Var]bool{}
+	var holds func(e ast.Expr) bool
+	holds = func(e ast.Expr) bool {
+		var id *ast.Ident
+		e = unparen(e)
+		switch x := e.(type) { // explicit instantiation
+		case *ast.IndexExpr:
+			if !ls.info.Types[x.Index].IsType() {
+				return false // an element, which values does not follow
+			}
+			e = unparen(x.X)
+		case *ast.IndexListExpr:
+			e = unparen(x.X)
+		}
+		switch x := e.(type) {
+		case *ast.FuncLit:
+			return literals
+		case *ast.CallExpr: // a conversion to a named func type
+			return ls.info.Types[x.Fun].IsType() && len(x.Args) == 1 && holds(x.Args[0])
+		case *ast.Ident:
+			id = x
+		case *ast.SelectorExpr:
+			id = x.Sel
+		default:
+			return false
+		}
+		switch obj := ls.info.Uses[id].(type) {
+		case *types.Nil:
+			return true
+		case *types.Func:
+			return in(obj)
+		case *types.Var:
+			if !ls.declared[obj] || ls.unseen[obj] {
+				return false
+			}
+			if seen[obj] {
+				return true
+			}
+			seen[obj] = true
+			for _, v := range ls.values[obj] {
+				if !holds(v) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	return holds(e)
 }

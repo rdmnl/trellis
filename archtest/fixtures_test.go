@@ -68,6 +68,12 @@ var fixtureTables = map[string]func(t *Tables){
 			{Key: "internal/kernel/money.Gone"},
 		}
 	},
+	"restricted/field-of-the-same-name": func(t *Tables) {
+		t.Restricted = []Restricted{
+			{Key: "internal/kernel/tenant.All", Why: "bypasses the tenant"},
+			{Key: "internal/kernel/tenant.All", In: []string{"internal/modules/billing/..."}, Why: "only a field is used"},
+		}
+	},
 	"layers/stale-entry": func(t *Tables) {
 		t.Layers = append(t.Layers, Layer{Pattern: "internal/platform/...", Layer: "platform", Why: "w"})
 	},
@@ -85,6 +91,8 @@ var fixtureTables = map[string]func(t *Tables){
 	},
 	"assembly/platform-interface-and-plain-func": withPlatform,
 	"assembly/gives-platform":                    withPlatform,
+	"assembly/embedded-gives-platform":           withPlatform,
+	"assembly/range-over-own-iterator":           withPlatform,
 	"composition/entry-and-stale": func(t *Tables) {
 		t.Constructors = []Constructor{
 			{Key: "internal/modules/orders/internal/app.New", Why: "w"},
@@ -119,6 +127,11 @@ var fixtureTables = map[string]func(t *Tables){
 		t.Libraries = append(t.Libraries, Library{Path: "os", In: []string{"internal/root", "internal/modules/*/internal/adapter/..."}, IO: true, Why: "w"})
 		t.ConfigReaders = []ConfigReader{{Pkg: "internal/root", Why: "the root reads the configuration"}, {Pkg: "internal/kernel/money", Why: "w"}}
 	},
+	"config/root-package": func(t *Tables) {
+		t.Layers = append(t.Layers, Layer{Pattern: ".", Layer: "platform", Why: "w"})
+		t.Libraries = append(t.Libraries, Library{Path: "os", In: []string{"."}, IO: true, Why: "w"})
+		t.ConfigReaders = []ConfigReader{{Pkg: ".", Why: "the root package reads the configuration"}}
+	},
 	"exit/fatal-and-panic": func(t *Tables) {
 		t.Libraries = append(t.Libraries,
 			Library{Path: "os", In: []string{"cmd/*", "internal/modules/*/internal/adapter/..."}, IO: true, Why: "w"},
@@ -132,6 +145,13 @@ var fixtureTables = map[string]func(t *Tables){
 			Global{Key: "internal/modules/orders/internal/domain.ErrClosed", Why: "w"},
 			Global{Key: "internal/modules/orders/internal/domain.listed", Why: "an embed, listed before archtest v0.4.0"},
 		)
+	},
+	"globals/groups-embeds-receivers": func(t *Tables) {
+		const domain = "internal/modules/orders/internal/domain."
+		for _, name := range []string{"count", "next", "add", "builder", "deep", "through", "embedded", "aliased"} {
+			t.Globals = append(t.Globals, Global{Key: domain + name, Why: "w"})
+		}
+		t.Globals = append(t.Globals, Global{Key: domain + "total", Mutable: true, Why: "add counts"})
 	},
 	"globals/setters-and-blank-imports": func(t *Tables) {
 		t.Libraries = append(t.Libraries, Library{Path: "net/http/pprof", In: []string{"internal/modules/*/internal/adapter/..."}, IO: true, Why: "w"})

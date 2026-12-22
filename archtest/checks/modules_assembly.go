@@ -223,7 +223,8 @@ func assemblyGives(r *Repo, asg map[string]assignment, asm *Package) []Violation
 		queue = queue[1:]
 		st := n.Underlying().(*types.Struct)
 		for i := 0; i < st.NumFields(); i++ {
-			if f := st.Field(i); f.Exported() {
+			// An embedded field's own exported fields and methods are n's too.
+			if f := st.Field(i); f.Exported() || f.Embedded() {
 				check("field "+n.Obj().Name()+"."+f.Name(), r.Pos(f.Pos()), f.Type())
 			}
 		}
@@ -244,6 +245,9 @@ func assemblyFuncsToPlatform(r *Repo, asg map[string]assignment) []Violation {
 			sites(f, func(s site) {
 				if !s.conversion() || s.assertion() {
 					return
+				}
+				if !types.Identical(s.src, f.Info.TypeOf(s.expr)) {
+					return // a range over the function: its elements are converted
 				}
 				var fn types.Object
 				switch e := unparen(s.expr).(type) {

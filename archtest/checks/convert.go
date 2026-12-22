@@ -115,6 +115,20 @@ func sites(f *File, fn func(site)) {
 				}
 			}
 			pair(n.Values, targets, "assigned")
+		case *ast.RangeStmt:
+			if n.Tok != token.ASSIGN {
+				return true // := gives each variable its element's own type
+			}
+			key, value := rangeTypes(info.TypeOf(n.X))
+			for _, v := range []struct {
+				to  ast.Expr
+				src types.Type
+			}{{n.Key, key}, {n.Value, value}} {
+				if id, ok := v.to.(*ast.Ident); v.to == nil || ok && id.Name == "_" {
+					continue
+				}
+				emit(n.X, v.src, info.TypeOf(v.to), "assigned")
+			}
 		case *ast.ReturnStmt:
 			if len(sigs) == 0 || sigs[len(sigs)-1] == nil || len(n.Results) == 0 {
 				return true
@@ -173,6 +187,41 @@ func sites(f *File, fn func(site)) {
 		}
 		return true
 	})
+}
+
+// rangeTypes are the types of the values a range over a value of type t
+// gives, nil for one it does not give. An integer's is left out: no
+// interface is among them.
+func rangeTypes(t types.Type) (key, value types.Type) {
+	u := coreType(t)
+	if p, ok := u.(*types.Pointer); ok { // to an array
+		u = coreType(p.Elem())
+	}
+	switch u := u.(type) {
+	case *types.Slice:
+		return types.Typ[types.Int], u.Elem()
+	case *types.Array:
+		return types.Typ[types.Int], u.Elem()
+	case *types.Map:
+		return u.Key(), u.Elem()
+	case *types.Chan:
+		return u.Elem(), nil
+	case *types.Signature: // func(yield func(K, V) bool)
+		if u.Params().Len() != 1 {
+			return nil, nil
+		}
+		yield, ok := coreType(u.Params().At(0).Type()).(*types.Signature)
+		if !ok {
+			return nil, nil
+		}
+		if yield.Params().Len() > 0 {
+			key = yield.Params().At(0).Type()
+		}
+		if yield.Params().Len() > 1 {
+			value = yield.Params().At(1).Type()
+		}
+	}
+	return key, value
 }
 
 // callSites emits the sites of a call: an explicit conversion, the

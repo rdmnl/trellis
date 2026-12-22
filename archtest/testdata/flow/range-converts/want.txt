@@ -1,0 +1,6 @@
+rule 3: is assigned as payments.fromSlice
+rule 3: is assigned as payments.fromArray
+rule 3: is assigned as payments.fromMapKey
+rule 3: is assigned as payments.fromMapValue
+rule 3: is assigned as payments.fromChan
+rule 3: is assigned as payments.fromFunc

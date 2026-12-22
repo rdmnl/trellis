@@ -15,7 +15,8 @@ than what changed.
 
 ## archtest/v0.8.0
 
-The fix below makes checks find what they used to miss. As in
+The fixes below make checks find what they used to miss, and stop refusing
+code the rules allow. As in
 [v0.7.0](#archtestv070), this release is a minor one instead of the new major
 version that [Changing a rule](archtest/rules.md#changing-a-rule) asks for:
 only code that broke a rule unnoticed turns red.
@@ -23,13 +24,50 @@ only code that broke a rule unnoticed turns red.
 ### Migrate by hand
 
 - If `go test ./internal/archtest` now fails on a package in a directory
-  named `<x>.test`, fix the code as the failure says.
+  named `<x>.test`, or on code the fixes below say is now found, fix the code
+  as the failure says.
+- If it says that an assembly uses another module's interface where the call
+  goes through a map, a slice, a parameter, a field, a package-level variable
+  or a call's result (`constructors[kind](b)`), call each adapter's
+  constructor by its name, in a `switch`.
+- If it says that a variable of a `var (…)` group is changed, by `&x`, a slice
+  of an array or a method on its address in a neighbour's value, write the
+  value in place, or, outside contracts and kernel, mark the variable's
+  `Globals` entry `Mutable`.
+- If it says that a `Restricted` pattern matches nothing, or that a `Mutable`
+  variable is never changed, only a false finding needed it: remove the
+  pattern, or `Mutable`.
 
 ### Fixed
 
 - **A package in a directory named `<x>.test` is checked.** It was taken for
   the test program that go generates for package `<x>`: one without tests of
   its own was left out, so no rule looked at its code.
+- **Rule 3 sees what a `range` converts.** `for _, port = range services`
+  gives each element the variable's type, as `port = service` does, so an
+  adapter could turn another module's contract interface into its app's port.
+- **Rule 3 follows a function held in a variable.** In an assembly,
+  `keep := app.Keep; keep(b)` handed another module's interface to the app. A
+  variable set only to adapters' and the assembly's own functions, or to
+  function literals, still passes.
+- **Rule 2 looks into embedded fields.** An assembly type that embeds an
+  unexported struct, or a type under an unexported alias, has its exported
+  fields and methods, and could give the root the app service, or a platform
+  type, through them.
+- **Rule 12 takes each variable of a `var (…)` group on its own.** One changed
+  in a neighbour's value passed, and its `Globals` entry was called stale
+  for being `Mutable`.
+- **Rule 12 knows which methods change a variable.** One promoted through an
+  embedded pointer (`*strings.Builder`) leaves the variable alone; one whose
+  receiver is an alias of a pointer changes it.
+- **Rule 12 accepts an `//go:embed` followed by a blank line** or by other
+  comments, as go does.
+- **Rule 3 accepts an adapter's constructor with several type arguments**
+  (`payments.New[A, B](b)`), as it did one with a single one.
+- **Rule 23 tells a struct field from a function of the same name.** Using
+  the field `All` of a type counted as using the restricted function `All` of
+  its package.
+- **Rule 10 accepts the root package, `.`, in `ConfigReaders`.**
 
 ## scaffold/v0.26.1
 
