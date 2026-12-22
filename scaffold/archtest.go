@@ -27,7 +27,7 @@ const archtestModule = "github.com/rdmnl/trellis/archtest"
 // archtest release this scaffold is released with (archtest/vX.Y.Z, tagged
 // first). SCAFFOLD_ARCHTEST_VERSION names another, for the scaffold's own
 // tests, which serve this working tree's archtest from a local module proxy.
-const archtestVersion = "v0.7.0"
+const archtestVersion = "v0.8.0"
 
 func archtestVersionToUse() string {
 	if v := os.Getenv("SCAFFOLD_ARCHTEST_VERSION"); v != "" {

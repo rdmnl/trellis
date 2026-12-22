@@ -13,6 +13,20 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## scaffold/v0.26.2
+
+### Changed
+
+- **`sync` raises archtest to v0.8.0**, whose checks find what they used to
+  miss and stop refusing code the rules allow.
+
+### Migrate by hand
+
+- If `go test ./internal/archtest` now fails, see the same part of
+  [archtest/v0.8.0](#archtestv080).
+
+Requires `archtest/v0.8.0`.
+
 ## archtest/v0.8.0
 
 The fixes below make checks find what they used to miss, and stop refusing
