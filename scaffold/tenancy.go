@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -178,8 +179,17 @@ func declaresFunc(dir, fn string) (bool, error) {
 			return false, err
 		}
 		for _, decl := range f.Decls {
-			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == fn {
-				return true, nil
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil && d.Name.Name == fn {
+					return true, nil
+				}
+			case *ast.GenDecl: // a variable holding one is called alike
+				for _, spec := range d.Specs {
+					if v, ok := spec.(*ast.ValueSpec); ok && slices.ContainsFunc(v.Names, func(n *ast.Ident) bool { return n.Name == fn }) {
+						return true, nil
+					}
+				}
 			}
 		}
 	}

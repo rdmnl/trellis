@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // A command that fails leaves the project as it found it: half of a
@@ -32,7 +33,7 @@ func (s fileState) equal(o fileState) bool {
 
 func readState(name string) (fileState, error) {
 	info, err := os.Stat(name)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) { // or a parent is a file
 		return fileState{}, nil
 	}
 	if err != nil {
@@ -110,14 +111,20 @@ func (j *journal) restore() (kept []string, err error) {
 		switch {
 		case saved || now.equal(w.was):
 		case !w.was.exists:
-			errs = append(errs, os.Remove(name))
+			// Through a link that led nowhere, the write made its target.
+			target, err := filepath.EvalSymlinks(name)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			errs = append(errs, os.Remove(target))
 		default:
 			errs = append(errs, os.MkdirAll(filepath.Dir(name), 0o755), os.WriteFile(name, w.was.data, w.was.mode))
 		}
 	}
 	for _, dir := range slices.Backward(j.dirs) {
 		entries, err := os.ReadDir(dir)
-		if errors.Is(err, fs.ErrNotExist) || len(entries) > 0 {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || len(entries) > 0 {
 			continue // it holds a file the developer saved
 		}
 		errs = append(errs, err, os.Remove(dir))

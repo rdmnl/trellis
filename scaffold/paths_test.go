@@ -103,6 +103,9 @@ func TestNamesOfGeneratedCode(t *testing.T) {
 		if err := checkModuleName(n); err == nil {
 			t.Errorf("a module may be named %s, which generated code cannot import", n)
 		}
+		if err := checkGatewayName(n); err != nil {
+			t.Errorf("a gateway of that name builds: %v", err)
+		}
 	}
 	for name, c := range map[string]struct {
 		jobs []jobInfo
@@ -147,6 +150,22 @@ type Mailer interface {
 	} {
 		if !strings.Contains(stubs, want) {
 			t.Errorf("the stubs lack %q:\n%s", want, stubs)
+		}
+	}
+}
+
+// TestDeclaresAny: a module's own Tx, Once or Limits is seen whatever it is.
+func TestDeclaresAny(t *testing.T) {
+	for src, want := range map[string]bool{
+		"type Limits struct{}": true, "type Tx = int": true, "const Limits = 3": true, "func Once() {}": true, "var a, Tx = 1, 2": true,
+		"type limits struct{}\n\nfunc (limits) Once() {}": false,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "app.go"), []byte("package app\n\n"+src+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := declaresAny(dir, "Tx", "Once", "Limits"); err != nil || got != want {
+			t.Errorf("%s: %t, %v, want %t", src, got, err, want)
 		}
 	}
 }

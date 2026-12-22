@@ -330,3 +330,121 @@ func TestKeysTooOldAreNotTrusted(t *testing.T) {
 		t.Errorf("a token once the keys are fetched again: %v", err)
 	}
 }
+
+// TestABrokenKey: a key in use that the issuer serves broken keeps
+// verifying, for as long as fetched keys last, and is logged once; one the
+// issuer took back does not. A static set with a broken key is refused.
+func TestABrokenKey(t *testing.T) {
+	active, next := newSigner(t, "active"), newSigner(t, "next")
+	text := func(s signer) string {
+		b, err := json.Marshal(s.public(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	const broken = `{"kty":"EC","crv":"P-256","kid":"active","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"}`
+	var body atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body.Load()) }))
+	t.Cleanup(srv.Close)
+	var log strings.Builder
+	cfg := Config{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "svc", Algorithms: []string{"ES256"}, ScopeClaim: "scope"}
+	a, err := New(cfg, slog.New(slog.NewTextHandler(&log, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(keys ...string) {
+		t.Helper()
+		body.Store(`{"keys":[` + strings.Join(keys, ",") + `]}`)
+		if err := a.keys.fetch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verifies := func(when string, s signer, want bool) {
+		t.Helper()
+		if _, err := a.Verify(t.Context(), s.token(t)); (err == nil) != want {
+			t.Errorf("%s: %v, want a token that verifies: %t", when, err, want)
+		}
+	}
+	fetch(text(active))
+	const other = `{"kty":"EC","crv":"P-256","kid":"other","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"}`
+	fetch(broken, other, text(next))
+	fetch(other, broken, text(next))
+	verifies("the key in use came broken", active, true)
+	verifies("the key beside it", next, true)
+	if n := strings.Count(log.String(), "keys the service cannot use"); n != 1 || !strings.Contains(log.String(), "active") {
+		t.Errorf("the broken keys are logged %d times, want once, by their IDs:\n%s", n, log.String())
+	}
+	// The issuer is out of reach since: the others last, the broken one ends.
+	a.keys.mu.Lock()
+	a.keys.kept[0].until = time.Now()
+	a.keys.mu.Unlock()
+	verifies("it came whole longer ago than keys last, with no fetch since", active, false)
+	verifies("the key beside it, then", next, true)
+	fetch(text(active), text(next))
+	before := time.Now()
+	fetch(broken, text(next))
+	if until := a.keys.kept[0].until; until.After(before.Add(a.keys.last)) {
+		t.Errorf("a broken key lasts until %v, over %v from when it came whole", until, a.keys.last)
+	}
+	verifies("it came broken again", active, true)
+	a.keys.usable["active"] = time.Now().Add(-a.keys.last - time.Second)
+	fetch(broken, text(next))
+	verifies("it has been broken for longer than keys last", active, false)
+	fetch(text(active), text(next))
+	fetch(text(next))
+	verifies("the issuer took the key back", active, false)
+
+	cfg.JWKSURL, cfg.PublicKey = "", `{"keys":[`+broken+`,`+text(next)+`]}`
+	if _, err := New(cfg, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), "active") {
+		t.Errorf("a static set with a broken key: %v, want an error naming it", err)
+	}
+}
+
+// TestBrokenKeysEndApart: of two keys broken at different times, each lasts
+// from when it last came whole itself, fetches or not.
+func TestBrokenKeysEndApart(t *testing.T) {
+	first, second, whole := newSigner(t, "first"), newSigner(t, "second"), newSigner(t, "whole")
+	text := func(s signer) string {
+		b, err := json.Marshal(s.public(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	broken := func(kid string) string { return `{"kty":"EC","crv":"P-256","kid":"` + kid + `","x":"AAAA"}` }
+	var body atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body.Load()) }))
+	t.Cleanup(srv.Close)
+	a, err := New(Config{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "svc", Algorithms: []string{"ES256"}, ScopeClaim: "scope"},
+		slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(keys ...string) {
+		t.Helper()
+		body.Store(`{"keys":[` + strings.Join(keys, ",") + `]}`)
+		if err := a.keys.fetch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify := func(when string, want ...bool) {
+		t.Helper()
+		for i, s := range []signer{first, second, whole} {
+			if _, err := a.Verify(t.Context(), s.token(t)); (err == nil) != want[i] {
+				t.Errorf("%s: key %d: %v, want a token that verifies: %t", when, i, err, want[i])
+			}
+		}
+	}
+	fetch(text(first), text(second), text(whole))
+	a.keys.usable["first"] = time.Now().Add(-a.keys.last + time.Hour) // it broke long before
+	fetch(broken("second"), broken("first"), text(whole))
+	verify("both came broken", true, true, true)
+	a.keys.kept[0].until = time.Now()
+	verify("the first ended, with no fetch", false, true, true)
+	a.keys.usable["first"] = time.Now().Add(-a.keys.last)
+	fetch(broken("second"), broken("first"), text(whole))
+	verify("the first ended, with a fetch", false, true, true)
+	a.keys.kept[0].until = time.Now()
+	verify("both ended", false, false, true)
+}

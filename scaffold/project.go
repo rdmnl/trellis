@@ -304,7 +304,8 @@ type data struct {
 	Relays         bool                    // a module relays its events from an outbox: the pool keeps a connection for their listener
 	Auth           bool                    // the auth capability is enabled
 	Tenant         string                  // with tenancy, the word for a tenant
-	DB             bool                    // M has a store on PostgreSQL
+	DB             bool                    // M has a schema on PostgreSQL
+	DBPorts        bool                    // M's app has the ports Tx, Once and Limits
 	Worker         bool                    // M has a worker
 	Relay          bool                    // M relays its events from a PostgreSQL outbox
 	Queue          bool                    // M has a River queue: jobs or an inbox

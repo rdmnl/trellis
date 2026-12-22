@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,6 +51,14 @@ type keySource struct {
 	set     jwk.Set // nil until loaded
 	fetched time.Time
 	loaded  time.Time // when set was last fetched
+	// kept are set with the keys it had that the issuer now serves broken
+	// (keepBroken): the first whose time has not come is used in its place.
+	kept []keptKeys
+
+	// Of the fetches, which run makes one at a time: when each key ID last
+	// came with a key the service can use, and the unusable keys last logged.
+	usable map[string]time.Time
+	warned string
 }
 
 func newStaticKeys(set jwk.Set) *keySource {
@@ -77,6 +87,11 @@ func (k *keySource) current() jwk.Set {
 	defer k.mu.RUnlock()
 	if !k.static() && k.set != nil && time.Since(k.loaded) > k.last {
 		return nil
+	}
+	for _, kept := range k.kept {
+		if time.Now().Before(kept.until) {
+			return kept.set
+		}
 	}
 	return k.set
 }
@@ -184,12 +199,83 @@ func (k *keySource) fetch(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("not a JWK set: %w", err)
 	}
-	set, err := verifyingKeys(parsed)
+	set, unusable, err := verifyingKeys(parsed)
 	if err != nil {
 		return err
 	}
+	kept := k.keepBroken(ctx, set, unusable)
 	k.mu.Lock()
-	k.set, k.loaded = set, time.Now()
+	k.set, k.loaded, k.kept = set, time.Now(), kept
 	k.mu.Unlock()
 	return nil
+}
+
+// keptKeys is a key set used in place of the fetched one until a time.
+type keptKeys struct {
+	set   jwk.Set
+	until time.Time
+}
+
+// keepBroken logs the keys of the fetched set that the service cannot use,
+// when they are not those it last logged. It returns set with the key it has
+// under the ID of each: the issuer still lists that ID, so it has not taken
+// the key back. Such a key lasts k.last from when it last came whole: there
+// is a set for each time one ends, soonest first, without those that ended.
+func (k *keySource) keepBroken(ctx context.Context, set jwk.Set, unusable []error) []keptKeys {
+	now, old := time.Now(), k.current()
+	usable := map[string]time.Time{}
+	for i := range set.Len() {
+		key, _ := set.Key(i)
+		if kid, ok := key.KeyID(); ok {
+			usable[kid] = now
+		}
+	}
+	type keptKey struct {
+		key   jwk.Key
+		until time.Time
+	}
+	var keep []keptKey
+	var texts []string
+	for _, err := range unusable {
+		texts = append(texts, err.Error())
+		var bad *unusableKeyError
+		if !errors.As(err, &bad) || bad.kid == "" || old == nil {
+			continue
+		}
+		since, had := k.usable[bad.kid]
+		_, whole := usable[bad.kid]
+		key, ok := old.LookupKeyID(bad.kid)
+		if whole || !had || !ok || !now.Before(since.Add(k.last)) {
+			continue
+		}
+		usable[bad.kid] = since
+		keep = append(keep, keptKey{key, since.Add(k.last)})
+	}
+	k.usable = usable
+	slices.SortFunc(keep, func(a, b keptKey) int { return a.until.Compare(b.until) })
+	var out []keptKeys
+	for i := range keep {
+		with := jwk.NewSet()
+		add := func(key jwk.Key) {
+			if err := with.AddKey(key); err != nil { // only for a key it has
+				k.logger.WarnContext(ctx, "auth: keep the issuer's key", "error", err)
+			}
+		}
+		for j := range set.Len() {
+			key, _ := set.Key(j)
+			add(key)
+		}
+		for _, kept := range keep[i:] {
+			add(kept.key)
+		}
+		out = append(out, keptKeys{with, keep[i].until})
+	}
+
+	slices.Sort(texts) // the issuer's order may change
+	text := strings.Join(texts, "\n")
+	if text != "" && text != k.warned {
+		k.logger.WarnContext(ctx, "auth: the issuer has keys the service cannot use", "url", k.url, "error", text)
+	}
+	k.warned = text
+	return out
 }

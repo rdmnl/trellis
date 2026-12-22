@@ -19,9 +19,8 @@ var (
 )
 
 // reserved are names a module cannot take: the structure's own package
-// names, the packages generated code imports and the names it uses beside a
-// module's package, catch-all names, and Go's keywords and common predeclared
-// identifiers.
+// names, the packages generated code imports, catch-all names, and Go's
+// keywords and common predeclared identifiers. A gateway takes none either.
 var reserved = map[string]bool{}
 
 func init() {
@@ -30,7 +29,6 @@ func init() {
 		httpapi store worker publisher events client sqlcdb outbox migrate jobs
 		eventbus httpjson lifecycle postgres jobqueue river http slog context errors fmt json uuid time
 		env settings gateway tx telemetry auth authtest caller logger ticket tickettest scopes
-		append ctx deliver int64
 		util utils common misc helper helpers base shared lib types model models
 		vendor testdata public extensions main init objects cli io fs os embed maps strings slices
 		break case chan const continue default defer else fallthrough for func go goto
@@ -40,11 +38,16 @@ func init() {
 	}
 }
 
+// reservedModule are names only a module cannot take: generated code uses
+// them for something else beside the module's package. No generated file that
+// imports a gateway's package does.
+var reservedModule = map[string]bool{"append": true, "ctx": true, "deliver": true, "int64": true}
+
 func checkModuleName(n string) error {
 	switch {
 	case !moduleName.MatchString(n):
 		return fmt.Errorf("module name %q: use lower-case letters and digits, starting with a letter (orders, billing)", n)
-	case reserved[n]:
+	case reserved[n] || reservedModule[n]:
 		return fmt.Errorf("module name %q is reserved by the structure; name the module after what it does", n)
 	case appTypes[exported(n)]:
 		return fmt.Errorf("module name %q: the port of a module that calls it would be %s, the name of a type the app has, or gets with a capability; name the module after what it does in the business", n, exported(n))

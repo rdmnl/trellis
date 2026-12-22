@@ -210,7 +210,14 @@ func (r *Reporter) exception(err error) (event *sentrygo.Event) {
 			event = nil
 		}
 	}()
-	return r.client.EventFromException(err, sentrygo.LevelError)
+	event = r.client.EventFromException(err, sentrygo.LevelError)
+	// This function's own frame would only change how Sentry groups events.
+	for _, ex := range event.Exception {
+		if st := ex.Stacktrace; st != nil {
+			st.Frames = slices.DeleteFunc(st.Frames, func(f sentrygo.Frame) bool { return f.Function == "(*Reporter).exception" })
+		}
+	}
+	return event
 }
 
 // flatten calls f with every leaf of v, under key, groups' keys joined with

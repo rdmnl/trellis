@@ -31,6 +31,48 @@ only code that broke a rule unnoticed turns red.
   the test program that go generates for package `<x>`: one without tests of
   its own was left out, so no rule looked at its code.
 
+## scaffold/v0.26.1
+
+### Fixed
+
+What v0.26.0 broke:
+
+- **A module that only publishes events gets a schema and an outbox only
+  when another module handles its events.** v0.26.0 gave one to every such
+  module. A service that runs no worker then kept each event for good, and
+  a worker needed the module's settings for events nobody handles.
+- **Such a module may declare a `Tx`, `Once` or `Limits` of its own.**
+  `sync` declared ports of those names beside it, and the build failed.
+- **A key in use that the issuer serves broken keeps verifying tokens,**
+  when it has a key ID of its own, until 24 hours after it last came whole.
+  The keys left out are logged when they change. A key the service cannot
+  use in `AUTH_PUBLIC_KEY` stops it at start again.
+- **A gateway may be named `append`, `ctx`, `deliver` or `int64`.** Only a
+  module of those names can fail to build.
+- **A subscriber package's helper may be named `convert` or `converted…`,**
+  and take any type of the publisher's `events.go`.
+- With tenancy, an objects adapter may declare `Global` as a variable.
+- The commands work when `tools` or `tools/sqlc` is a file.
+- A failed command leaves a link that led nowhere as it was.
+- Errors reported to Sentry have the stack they had before v0.26.0, so that
+  they stay in their issues.
+
+### Migrate by hand
+
+- With postgres, when a module that has no store, job or subscription
+  publishes events that another module handles: run `cmd/migrate` before the
+  new version, and give the worker processes the settings of that module and
+  of the modules it calls. Without them a worker does not start. A worker
+  must run for the events to be delivered. This replaces v0.26.0's note.
+- From v0.26.0, when no other module handles such a module's events: it no
+  longer has the ports `Tx`, `Once` and `Limits`. If its app uses one, the
+  build fails: give it a store (`go tool scaffold adapter <module> store`).
+- From v0.26.0, events recorded for such a module and not yet relayed stay
+  in its schema's `outbox` table, and are delivered if another module
+  handles its events later. Delete them if they should not be.
+- A set in `AUTH_PUBLIC_KEY` may hold no key the service cannot use, as
+  before v0.26.0.
+
 ## scaffold/v0.26.0
 
 ### Fixed
@@ -101,6 +143,29 @@ only code that broke a rule unnoticed turns red.
 
 ### Changed
 
+- **A failed request's path stays out of Sentry.** The `path` of a failed or
+  panicked request, which may hold an email or a token, is sent as
+  `/[redacted]`, and so is an attribute `path` of any other record at ERROR.
+  The record now has the request's `route` too (`/orders/{id}`), in Sentry
+  and in the service's own logs, which keep the path.
+- **The commands ignore `go.work`.** A project that finds an unpublished
+  module only through its workspace names it in `go.mod`, as CI already
+  needs.
+- **`AUTH_PUBLIC_KEY` may be a set with a key the service cannot use.** That
+  key is left out, as one of `AUTH_JWKS_URL` is; a set with no other key
+  still stops the service at start.
+
+### Migrate by hand
+
+- With postgres, when a module publishes events and has no store, job or
+  subscription: run `cmd/migrate` before the new version of the service, as
+  it creates the module's role, schema and outbox. An event lost before is
+  not sent again.
+
+## scaffold/v0.25.4
+
+### Changed
+
 - **Error reports sent to Sentry are scrubbed of personal data.** Before an
   event is sent, its message, every error in the exception's chain and every
   text in its `log` context lose what could identify a customer: a URL keeps
@@ -110,17 +175,7 @@ only code that broke a rule unnoticed turns red.
   kind than a string, a number, a boolean, a duration or a time (a struct,
   a `fmt.Stringer`, a `[]byte`) is sent as scrubbed text. What the service
   logs itself is unchanged. See [Errors in
-  Sentry](scaffold/README.md#errors-in-sentry). A failed or panicked request's path, which
-  may hold any of these, is sent as `/[redacted]`; the record now has the
-  request's `route` too (`/orders/{id}`), in Sentry and in the service's own
-  logs.
-
-### Migrate by hand
-
-- With postgres, when a module publishes events and has no store, job or
-  subscription: run `cmd/migrate` before the new version of the service, as
-  it creates the module's role, schema and outbox. An event lost before is
-  not sent again.
+  Sentry](scaffold/README.md#errors-in-sentry).
 
 ## scaffold/v0.25.3
 

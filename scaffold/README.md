@@ -396,8 +396,9 @@ search path, so SQL names the module's tables unqualified.
   `Run`, publishes the recorded events on the bus, oldest first, and
   deletes them. Only one relay per module delivers at a time, across every
   instance. The `outbox` table belongs to `platform/postgres`, and a
-  module's own SQL never names it. A module that publishes events has a
-  schema and an outbox even when it has no store.
+  module's own SQL never names it. A module whose events another
+  module handles has a schema and an outbox even when it has no store: a
+  worker process relays them, so it reads that module's settings too.
 - **An event that fails to publish is tried again, in order.** It stays
   with its error (`last_error`) and is tried again after 1 s, then twice as
   long each time, up to every 10 minutes; the events after it wait, so the
@@ -857,8 +858,10 @@ an outside OIDC provider does, and verifying works the same for each.
   its keys). A failed fetch keeps the keys the service has. Or
   `AUTH_PUBLIC_KEY`, a PEM or JWK public key, for local runs. A key marked for
   encryption (`use: enc`, or `key_ops` without `verify`) never verifies a
-  token. A key the service cannot use (a curve it does not know) is left out,
-  and the others of the set are used.
+  token. A key of the issuer's that the service cannot use (a curve it does not
+  know, a broken one) is logged and left out, and the others are used; one
+  with a key ID of its own that was whole before stays in use until 24 hours
+  after. Such a key in `AUTH_PUBLIC_KEY` stops the service at start.
 - **Every route says who may call it,** with one of four (five with
   tenancy: `auth.InTenant`, see [Tenancy](#tenancy)):
   - `auth.Required(handler, scopes...)`: a caller with the scopes; 401

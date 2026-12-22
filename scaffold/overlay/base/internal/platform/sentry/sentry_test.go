@@ -123,6 +123,8 @@ func TestErrorsAreReported(t *testing.T) {
 		t.Errorf("exceptions = %+v", e.Exception)
 	} else if e.Exception[len(e.Exception)-1].Stacktrace == nil {
 		t.Error("the exception has no stack trace")
+	} else if f := e.Exception[len(e.Exception)-1].Stacktrace.Frames; f[len(f)-1].Function != "(*Reporter).report" {
+		t.Errorf("the innermost frame is %s: events of one error, grouped by their frames, would become new issues", f[len(f)-1].Function)
 	}
 	if e.Tags[ServiceTag] != "shop" || e.Tags[ProcessTag] != "api" {
 		t.Errorf("tags = %v", e.Tags)

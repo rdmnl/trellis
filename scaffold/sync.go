@@ -1053,8 +1053,8 @@ func (p *project) convertedEvents(m, from string) ([]string, error) {
 				continue
 			}
 			ev, ok := strings.CutPrefix(fd.Name.Name, "convert")
-			if !ok {
-				continue
+			if !ok || !ast.IsExported(ev) && !strings.EqualFold(ev, eventTaken(f, fd, from)) {
+				continue // converted, or convert itself: a helper's name
 			}
 			if slices.Contains(events, ev) {
 				out = append(out, ev)
@@ -1399,6 +1399,10 @@ func (p *project) syncModules(mods []string, c capabilities) (*wiring, error) {
 		platformOf[v.Var] = v
 	}
 	n := needs{deps: g, subscribers: map[string][]string{}, relayed: dbMods}
+	subscribed, err := p.subscribed(mods)
+	if err != nil {
+		return nil, err
+	}
 	var serving, working []string           // the modules with routes, and those with background work
 	sharedFromPlatform := map[string]bool{} // the platform's variables a module's shared setting reads
 	for _, m := range mods {
@@ -1425,8 +1429,9 @@ func (p *project) syncModules(mods []string, c capabilities) (*wiring, error) {
 		}
 		g[m] = info.deps
 		// A module needs the database for its store, its inbox, its jobs or the
-		// outbox of its events: an inbox takes only events with an outbox's ID.
-		dbMods[m] = pg && (info.store || len(info.subs) > 0 || len(info.jobs) > 0 || len(info.events) > 0)
+		// outbox of events another module handles: an inbox takes only events
+		// with an outbox's ID. Events no module handles need none.
+		dbMods[m] = pg && (info.ownsData() || len(info.events) > 0 && subscribed[m])
 		if pg && (len(info.subs) > 0 || len(info.jobs) > 0) {
 			queueMods[m] = true
 		}
@@ -1629,8 +1634,79 @@ func (p *project) syncRoot(d data, mods, withStore []string, c capabilities) err
 	return p.syncDevcontainer()
 }
 
+// ownsData reports whether the module keeps data of its own with postgres:
+// a store, an inbox or jobs, and not only the outbox of its events.
+func (i moduleInfo) ownsData() bool {
+	return i.store || len(i.subs) > 0 || len(i.jobs) > 0
+}
+
+// subscribed are the modules whose events another module has an adapter for.
+func (p *project) subscribed(mods []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, m := range mods {
+		adapters, err := filesIn(p.moduleFile(m, "internal", "adapter"), "*events")
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range adapters {
+			out[strings.TrimSuffix(filepath.Base(a), "events")] = true
+		}
+	}
+	return out, nil
+}
+
+// declaresAny reports whether a hand-written file of the package in dir
+// declares a type, function, variable or constant of one of names.
+func declaresAny(dir string, names ...string) (bool, error) {
+	files, err := filesIn(dir, "*.go")
+	if err != nil {
+		return false, err
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_gen.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return false, err
+		}
+		for _, decl := range f.Decls {
+			var declared []*ast.Ident
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					declared = append(declared, d.Name)
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						declared = append(declared, s.Name)
+					case *ast.ValueSpec:
+						declared = append(declared, s.Names...)
+					}
+				}
+			}
+			if slices.ContainsFunc(declared, func(n *ast.Ident) bool { return slices.Contains(names, n.Name) }) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func (p *project) syncModule(info moduleInfo, db bool) error {
 	m := info.name
+	// A module with only an outbox may have declared these names from before
+	// it had one: it goes without the ports, which it does not need.
+	dbPorts := db
+	if db && !info.ownsData() {
+		taken, err := declaresAny(p.moduleFile(m, "internal", "app"), "Tx", "Once", "Limits")
+		if err != nil {
+			return err
+		}
+		dbPorts = !taken
+	}
 	var ports []string
 	if info.store {
 		ports = append(ports, "Store")
@@ -1647,7 +1723,7 @@ func (p *project) syncModule(info moduleInfo, db bool) error {
 	if len(info.jobs) > 0 {
 		ports = append(ports, "Jobs")
 	}
-	if db {
+	if dbPorts {
 		ports = append(ports, "Tx", "Once", "Limits")
 	}
 	for _, g := range info.gateways {
@@ -1673,7 +1749,7 @@ func (p *project) syncModule(info moduleInfo, db bool) error {
 	d := data{
 		Imp: p.modPath, M: m, Tenant: p.tenant, PerTenant: perTenant, IsRegistry: m == p.registry, Registry: p.registry, Gate: p.gate,
 		Announce: announceJob(p.tenant),
-		HTTP:     info.http, Store: info.store, DB: db, Worker: info.worker, Objects: info.objects, CLI: info.cli, CLIInput: info.cliInput, Tickets: info.tickets, JobStats: info.jobStats,
+		HTTP:     info.http, Store: info.store, DB: db, DBPorts: dbPorts, Worker: info.worker, Objects: info.objects, CLI: info.cli, CLIInput: info.cliInput, Tickets: info.tickets, JobStats: info.jobStats,
 		CrossTenant: info.crossTenant,
 		Relay:       db && len(info.events) > 0,
 		Queue:       db && (len(info.subs) > 0 || len(info.jobs) > 0),

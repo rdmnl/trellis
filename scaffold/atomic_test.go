@@ -378,3 +378,32 @@ func TestSyncSaysWhatReleaseCameBefore(t *testing.T) {
 		t.Errorf("recorded %q (%v), want v0.26.0", v, err)
 	}
 }
+
+// TestRollbackThroughALink: a write through a link that led nowhere is taken
+// back with the file it made, and the link stays; a parent that is a file
+// means that a file is not there.
+func TestRollbackThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	link, target, file := filepath.Join(dir, "link.md"), filepath.Join(dir, "target.md"), filepath.Join(dir, "tool")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Symlink("target.md", link))
+	must(os.WriteFile(file, nil, 0o644))
+	p := &project{root: dir, journal: &journal{files: map[string]*writtenFile{}}}
+	must(p.writeFile(link, []byte("x")))
+	must(p.journal.before(filepath.Join(file, "go.mod")))
+	must(p.journal.after(filepath.Join(file, "go.mod")))
+	if kept, err := p.journal.restore(); err != nil || len(kept) > 0 {
+		t.Errorf("restore: %v, kept %q", err, kept)
+	}
+	if to, err := os.Readlink(link); err != nil || to != "target.md" {
+		t.Errorf("the link is not as it was: %q, %v", to, err)
+	}
+	if exists(target) {
+		t.Error("the file made through the link is still there")
+	}
+}

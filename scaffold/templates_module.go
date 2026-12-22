@@ -10,7 +10,7 @@ import (
 	"context"
 {{- end}}
 	"log/slog"
-{{- if or .Tickets .AnyDelayed .DB}}
+{{- if or .Tickets .AnyDelayed .DBPorts}}
 	"time"
 {{- end}}
 {{- if or .Events .JobStats}}
@@ -62,7 +62,7 @@ type Jobs interface {
 {{- end}}
 {{- end}}
 }
-{{end}}{{if .DB}}
+{{end}}{{if .DBPorts}}
 // Tx runs fn as one transaction of the {{.M}} module's database: the Store
 // calls made and the events published with fn's ctx commit together, or
 // none does.
@@ -345,7 +345,7 @@ func New(res Resources, deps Deps) (_ *Module, err error) {
 {{- if .Jobs}}
 		Jobs: jobs.New(queue),
 {{- end}}
-{{- if .DB}}
+{{- if .DBPorts}}
 		Tx: postgres.NewTx(res.DB),
 		Once: postgres.NewOnce(res.DB),
 		Limits: postgres.NewLimits(res.DB),

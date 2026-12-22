@@ -197,18 +197,21 @@ func parseStatic(text string) (jwk.Set, error) {
 			return nil, errors.New("not a PEM public key, JWK or JWK set")
 		}
 	}
-	return verifyingKeys(set)
+	keys, unusable, err := verifyingKeys(set)
+	if err == nil && len(unusable) > 0 {
+		return nil, errors.Join(unusable...) // the service's own configuration: say so at start
+	}
+	return keys, err
 }
 
 // verifyingKeys returns the public halves of the asymmetric keys in set
 // that are for verifying signatures: a key marked for encryption (use: enc,
 // or key_ops without verify) is left out. So is one the service cannot use
 // (a curve it does not know, a missing member), as RFC 7517, 5 asks: an
-// issuer that adds a key of a new kind has not taken back its others. A set
-// with none is an error.
-func verifyingKeys(set jwk.Set) (jwk.Set, error) {
+// issuer that adds a key of a new kind has not taken back its others. Those
+// are returned as unusable. A set with no other is an error.
+func verifyingKeys(set jwk.Set) (keys jwk.Set, unusable []error, err error) {
 	out := jwk.NewSet()
-	var unusable []error
 	for i := range set.Len() {
 		key, _ := set.Key(i)
 		switch key.KeyType() {
@@ -224,18 +227,28 @@ func verifyingKeys(set jwk.Set) (jwk.Set, error) {
 		}
 		pub, err := jwk.PublicKeyOf(key)
 		if err != nil {
-			unusable = append(unusable, fmt.Errorf("a key: %w", err))
+			kid, _ := key.KeyID()
+			unusable = append(unusable, &unusableKeyError{kid: kid, err: err})
 			continue
 		}
 		if err := out.AddKey(pub); err != nil {
-			return nil, fmt.Errorf("a key: %w", err)
+			return nil, nil, fmt.Errorf("a key: %w", err)
 		}
 	}
 	if out.Len() == 0 {
-		return nil, errors.Join(slices.Insert(unusable, 0, errors.New("no RSA, EC or OKP public key for verifying signatures"))...)
+		return nil, nil, errors.Join(slices.Insert(unusable, 0, errors.New("no RSA, EC or OKP public key for verifying signatures"))...)
 	}
-	return out, nil
+	return out, unusable, nil
 }
+
+// unusableKeyError is a key of a set that the service cannot use.
+type unusableKeyError struct {
+	kid string
+	err error
+}
+
+func (e *unusableKeyError) Error() string { return fmt.Sprintf("key %q: %v", e.kid, e.err) }
+func (e *unusableKeyError) Unwrap() error { return e.err }
 
 // Authenticator verifies requests' tokens.
 type Authenticator struct {

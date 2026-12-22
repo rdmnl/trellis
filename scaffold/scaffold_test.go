@@ -665,8 +665,17 @@ func convertMoney(cents int64) string { return strconv.FormatInt(cents, 10) }
 
 func convertLines(contract.Paid) []string { return []string{convertMoney(1)} }
 
-var _ = convertLines
+func convertedNote(contract.Note) string { return "" }
+
+func convert(contract.Note) string { return "" }
+
+var _, _, _ = convertLines, convertedNote, convert
 `), 0o644))
+	// A type an event holds is no event.
+	contract := p.moduleFile("orders", "events.go")
+	events, err := os.ReadFile(contract)
+	must(err)
+	must(os.WriteFile(contract, append(events, "\n// Note is part of an event.\ntype Note struct{ Text string }\n"...), 0o644))
 	must(p.sync())
 	src, err := os.ReadFile(filepath.Join(dir, "subscribe_gen.go"))
 	must(err)
@@ -674,6 +683,13 @@ var _ = convertLines
 		t.Errorf("Subscribe handles other events than Paid:\n%s", s)
 	}
 	goCmd(t, p.root, "build", "./...")
+
+	misnamed := filepath.Join(dir, "note.go")
+	must(os.WriteFile(misnamed, []byte("package ordersevents\n\nimport contract \""+p.modPath+"/internal/modules/orders\"\n\nfunc convertnote(contract.Note) string { return \"\" }\n"), 0o644))
+	if err := p.sync(); err == nil || !strings.Contains(err.Error(), "name the event's converter convertNote") {
+		t.Errorf("a converter named in lower case: %v", err)
+	}
+	must(os.Remove(misnamed))
 
 	paid := filepath.Join(dir, "paid.go")
 	src, err = os.ReadFile(paid)
@@ -685,7 +701,7 @@ var _ = convertLines
 }
 
 // TestEventsOfAModuleWithoutAStore: with postgres, a module that only
-// publishes has an outbox too, as every subscriber's inbox takes only events
+// publishes has an outbox too once another module handles its events, as every subscriber's inbox takes only events
 // with an outbox's ID: published in-process, they would be dropped.
 func TestEventsOfAModuleWithoutAStore(t *testing.T) {
 	p := newProject(t)
@@ -699,6 +715,14 @@ func TestEventsOfAModuleWithoutAStore(t *testing.T) {
 	must(p.newModule("orders"))
 	must(p.newModule("mail"))
 	must(p.addEvent("orders", "Paid"))
+	must(os.WriteFile(p.moduleFile("orders", "internal", "app", "limits.go"),
+		[]byte("package app\n\n// Limits is the module's own type.\ntype Limits struct{ Items int }\n"), 0o644))
+	must(p.sync())
+	// Events no module handles need no outbox, which only a worker empties.
+	if src := readFile(t, p.file("internal", "root", "migrate_gen.go")); strings.Contains(src, `{"orders"`) {
+		t.Errorf("a module whose events no other handles gets a schema:\n%s", src)
+	}
+	goCmd(t, p.root, "vet", "./...")
 	must(p.addSubscription("mail", "orders", "Paid"))
 
 	migrate, err := os.ReadFile(p.file("internal", "root", "migrate_gen.go"))

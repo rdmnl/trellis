@@ -756,3 +756,20 @@ func TestTenantNameStandIn(t *testing.T) {
 		t.Errorf("the overlay's name_gen.go is not what sync generates:\n%s\nwant\n%s", got, want)
 	}
 }
+
+// TestDeclaresFunc: a function and a variable holding one count alike.
+func TestDeclaresFunc(t *testing.T) {
+	for src, want := range map[string]bool{
+		"func Global() map[string]string { return nil }":            true,
+		"var Global = func() map[string]string { return nil }":      true,
+		"type T struct{}\n\nfunc (T) Global() {}\n\nvar global = 1": false,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "objects.go"), []byte("package objects\n\n"+src+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := declaresFunc(dir, "Global"); err != nil || got != want {
+			t.Errorf("%s: %t, %v, want %t", src, got, err, want)
+		}
+	}
+}
