@@ -28,6 +28,12 @@ than what changed.
   saved meanwhile was reverted, and a new file deleted. It now takes back
   only what the command wrote. A file that you and the command both wrote
   stays as you saved it, and the error names it.
+- **A message handled with `Once` holds up no other.** `Once.Do` deletes a
+  few of its consumer's expired records before the handler runs, in the
+  handler's transaction. Every other message of that consumer waited to
+  delete the same rows, so once a consumer had records over 7 days old, its
+  messages were handled one at a time, and could time out behind a slow
+  handler. Each now skips the rows another is deleting.
 
 ### Changed
 

@@ -433,6 +433,29 @@ func TestOnce(t *testing.T) {
 	}
 }
 
+// TestOnceWhileAnotherIsHandled: a message being handled holds up no other
+// of its consumer, though both find the same old messages to forget.
+func TestOnceWhileAnotherIsHandled(t *testing.T) {
+	db := postgrestest.New(t, "m", fstest.MapFS{})
+	once := postgres.NewOnce(db)
+	if _, err := db.Exec(t.Context(), "INSERT INTO "+postgres.Received+
+		" (consumer, id, received_at) SELECT 'paid', 'old-' || n, now() - interval '8 days' FROM generate_series(1, 5) n"); err != nil {
+		t.Fatal(err)
+	}
+	err := once.Do(t.Context(), "paid", "m-1", func(context.Context) error {
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		return once.Do(ctx, "paid", "m-2", func(context.Context) error { return nil }) //nolint:contextcheck // not the handler's ctx: a transaction of its own
+	})
+	if err != nil {
+		t.Fatalf("a message handled while another is: %v", err)
+	}
+	var left int
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM "+postgres.Received+" WHERE id LIKE 'old-%'").Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d old messages are kept (%v)", left, err)
+	}
+}
+
 // TestTxMode: the mode ctx asks for begins the transaction with it; fn's
 // ctx asks for none; a Do joining a transaction may not ask for one.
 func TestTxMode(t *testing.T) {

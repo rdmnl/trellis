@@ -1251,8 +1251,10 @@ func (o *Once) Do(ctx context.Context, consumer, id string, fn func(ctx context.
 		if tag.RowsAffected() == 0 {
 			return nil // handled already
 		}
+		// Rows another transaction is deleting are its own to delete: waiting
+		// for them would be waiting for its handler.
 		if _, err := q.Exec(ctx, "DELETE FROM "+Received+" WHERE (consumer, id) IN (SELECT consumer, id FROM "+Received+
-			" WHERE consumer = $1 AND received_at < now() - make_interval(secs => $2) LIMIT $3)",
+			" WHERE consumer = $1 AND received_at < now() - make_interval(secs => $2) LIMIT $3 FOR UPDATE SKIP LOCKED)",
 			consumer, ReceivedFor.Seconds(), receivedPrune); err != nil {
 			return fmt.Errorf("postgres: forget old messages of %s: %w", consumer, err)
 		}
