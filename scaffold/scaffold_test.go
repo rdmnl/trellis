@@ -605,6 +605,53 @@ func TestJobsAndInboxes(t *testing.T) {
 	checkRules(t, p.root)
 }
 
+// TestSubscriberHelpers: a function named convert<Name> beside an event's
+// converter is a helper, unless it takes an event nothing converts.
+func TestSubscriberHelpers(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(p.newModule("orders"))
+	must(p.addEvent("orders", "Paid"))
+	must(p.newModule("mail"))
+	must(p.addSubscription("mail", "orders", "Paid"))
+	dir := p.moduleFile("mail", "internal", "adapter", "ordersevents")
+	helpers := filepath.Join(dir, "helpers.go")
+	must(os.WriteFile(helpers, []byte(`package ordersevents
+
+import (
+	"strconv"
+
+	contract "`+p.modPath+`/internal/modules/orders"
+)
+
+func convertMoney(cents int64) string { return strconv.FormatInt(cents, 10) }
+
+func convertLines(contract.Paid) []string { return []string{convertMoney(1)} }
+
+var _ = convertLines
+`), 0o644))
+	must(p.sync())
+	src, err := os.ReadFile(filepath.Join(dir, "subscribe_gen.go"))
+	must(err)
+	if s := string(src); !strings.Contains(s, "convertPaid(") || strings.Contains(s, "Money") || strings.Contains(s, "Lines") {
+		t.Errorf("Subscribe handles other events than Paid:\n%s", s)
+	}
+	goCmd(t, p.root, "build", "./...")
+
+	paid := filepath.Join(dir, "paid.go")
+	src, err = os.ReadFile(paid)
+	must(err)
+	must(os.WriteFile(paid, []byte(strings.ReplaceAll(string(src), "convertPaid", "convertPayed")), 0o644))
+	if err := p.sync(); err == nil || !strings.Contains(err.Error(), "takes the event orders.Paid, which no convertPaid converts") {
+		t.Errorf("a misnamed converter: %v", err)
+	}
+}
+
 // TestEventsOfAModuleWithoutAStore: with postgres, a module that only
 // publishes has an outbox too, as every subscriber's inbox takes only events
 // with an outbox's ID: published in-process, they would be dropped.

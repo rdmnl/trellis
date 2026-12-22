@@ -71,6 +71,12 @@ only code that broke a rule unnoticed turns red.
   contract, `scaffold tenants <module>` too, which makes another module the
   registry. The commands now say what to do, and the new registry gets
   `ReadOnly`, so the gate stays on.
+- **A subscriber package may have helpers named `convert…`.** Any
+  `convert<Name>` function beside an event's converter, such as
+  `convertMoney`, was taken for the converter of an event `<Name>`, and the
+  generated `Subscribe` did not compile. Only the events the other module
+  declares count now. A converter whose name matches no event is refused by
+  `sync`, naming the event it takes.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it

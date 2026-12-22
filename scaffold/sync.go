@@ -1018,16 +1018,23 @@ func (p *project) checkIDs() error {
 	})
 }
 
-var convertFunc = regexp.MustCompile(`^convert[A-Z][A-Za-z0-9]*$`)
-
-// convertedEvents lists the events a subscriber package handles: those with
-// a convert<Event> function in its hand-written files.
-func convertedEvents(dir string) ([]string, error) {
+// convertedEvents lists the events of module from that module m handles:
+// those with a convert<Event> function in the hand-written files of its
+// subscriber package. Another convert function is a helper; one that takes
+// an event with no converter is likely that converter, misnamed: refused, as
+// the event would go unhandled.
+func (p *project) convertedEvents(m, from string) ([]string, error) {
+	events, err := p.events(from)
+	if err != nil {
+		return nil, err
+	}
+	dir := p.moduleFile(m, "internal", "adapter", from+"events")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
+	helpers := map[string]string{} // the event each takes, by where the helper is
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || strings.HasSuffix(n, "_gen.go") {
@@ -1038,13 +1045,51 @@ func convertedEvents(dir string) ([]string, error) {
 			return nil, err
 		}
 		for _, decl := range f.Decls {
-			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && convertFunc.MatchString(fd.Name.Name) {
-				out = append(out, strings.TrimPrefix(fd.Name.Name, "convert"))
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil {
+				continue
 			}
+			ev, ok := strings.CutPrefix(fd.Name.Name, "convert")
+			if !ok {
+				continue
+			}
+			if slices.Contains(events, ev) {
+				out = append(out, ev)
+			} else if taken := eventTaken(f, fd, from); slices.Contains(events, taken) {
+				helpers[p.rel(filepath.Join(dir, n))+": "+fd.Name.Name] = taken
+			}
+		}
+	}
+	for _, helper := range slices.Sorted(maps.Keys(helpers)) {
+		if ev := helpers[helper]; !slices.Contains(out, ev) {
+			return nil, fmt.Errorf("%s takes the event %s.%s, which no convert%s converts: name the event's converter convert%s, or it is not handled",
+				helper, from, ev, ev, ev)
 		}
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// eventTaken is the name of the type of module from's contract that fd, a
+// function of f, takes first; "" when it takes another.
+func eventTaken(f *ast.File, fd *ast.FuncDecl, from string) string {
+	if len(fd.Type.Params.List) == 0 {
+		return ""
+	}
+	sel, ok := fd.Type.Params.List[0].Type.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkg := from
+	for _, imp := range f.Imports {
+		if imp.Name != nil && strings.HasSuffix(imp.Path.Value, "/internal/modules/"+from+`"`) {
+			pkg = imp.Name.Name
+		}
+	}
+	if id, ok := sel.X.(*ast.Ident); !ok || id.Name != pkg {
+		return ""
+	}
+	return sel.Sel.Name
 }
 
 // depGraph is which modules each module depends on.
@@ -1659,7 +1704,7 @@ func (p *project) syncModule(info moduleInfo, db bool) error {
 	}
 	for _, from := range info.subs {
 		dir := p.moduleFile(m, "internal", "adapter", from+"events")
-		evs, err := convertedEvents(dir)
+		evs, err := p.convertedEvents(m, from)
 		if err != nil {
 			return err
 		}
