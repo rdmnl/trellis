@@ -1,0 +1,17 @@
+{
+  "name": "trellis",
+  "owner": {
+    "name": "rdmnl",
+    "url": "https://github.com/rdmnl"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for trellis, one shape for every Go service."
+  },
+  "plugins": [
+    {
+      "name": "trellis",
+      "source": "./claude-plugin",
+      "description": "Work in Go services built with trellis: generate modules and adapters with the scaffold, put code where it belongs, and fix archtest failures in the code, never the rule."
+    }
+  ]
+}

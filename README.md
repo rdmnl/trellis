@@ -102,6 +102,20 @@ must change, never the rule.
 `go tool scaffold scopes --json` lists the service's auth scopes in a form
 agents can parse.
 
+### Claude Code plugin
+
+The trellis plugin teaches Claude Code this workflow, so there is nothing to
+write in `CLAUDE.md`: where code goes, which scaffold command makes what,
+which files are generated, and how to fix an archtest failure. Install it in
+Claude Code:
+
+```text
+/plugin install trellis --marketplace rdmnl/trellis
+```
+
+Its skill, `trellis:workflow`, loads by itself in a trellis service. The
+plugin is in [`claude-plugin/`](claude-plugin).
+
 ## Install
 
 Besides `go get -tool` (see the quick start), each
@@ -119,6 +133,7 @@ gh release download -R rdmnl/trellis --pattern '*darwin_arm64*'
 | --- | --- |
 | [`scaffold/`](scaffold) | The generator, and the guide it prints ([`README.md`](scaffold/README.md)) |
 | [`archtest/`](archtest) | The checks, the shared lint configuration, and the rules ([`rules.md`](archtest/rules.md)) |
+| [`claude-plugin/`](claude-plugin) | The Claude Code plugin and its skill ([`SKILL.md`](claude-plugin/skills/workflow/SKILL.md)) |
 | [`website/`](website) | The docs site at [rdmnl.github.io/trellis](https://rdmnl.github.io/trellis/), built from this repository's Markdown |
 
 ## Development
