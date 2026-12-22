@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path"
@@ -39,7 +38,7 @@ func (p *project) syncDevcontainer() error {
 	if err != nil {
 		return err
 	}
-	if !bytes.HasPrefix(head, []byte(genHeader)) {
+	if !generatedSource(head) {
 		return nil
 	}
 	return p.writeDevcontainer()

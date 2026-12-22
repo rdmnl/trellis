@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -21,18 +20,19 @@ var specName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 // apispecSource is the Go source of internal/wire/apispec: every spec of
 // dir, api/openapi, in JSON, for the service to embed.
 func apispecSource(dir string) ([]byte, error) {
-	other, err := filepath.Glob(filepath.Join(dir, "*.yml"))
-	if err != nil {
+	entries, err := os.ReadDir(dir) // sorted
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	if len(other) > 0 {
-		return nil, fmt.Errorf("%s: name an API spec <name>.yaml", other[0])
+	var files []string
+	for _, e := range entries {
+		switch f := filepath.Join(dir, e.Name()); filepath.Ext(f) {
+		case ".yml":
+			return nil, fmt.Errorf("%s: name an API spec <name>.yaml", f)
+		case ".yaml":
+			files = append(files, f)
+		}
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	slices.Sort(files)
 	var b bytes.Buffer
 	b.WriteString(`// Package apispec holds the service's API specs, the OpenAPI documents of
 // api/openapi, in JSON: what openapi.Load checks request bodies against, and

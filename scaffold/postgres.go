@@ -184,7 +184,7 @@ func (p *project) runSQLC(mods []string) (err error) {
 		return err
 	}
 	tool := p.file("tools", "sqlc")
-	stale, err := filepath.Glob(filepath.Join(tool, ".generated-*")) // of a sync that was killed
+	stale, err := filesIn(tool, ".generated-*") // of a sync that was killed
 	if err != nil {
 		return err
 	}
@@ -278,7 +278,7 @@ var queryName = regexp.MustCompile(`(?m)^--\s*name:\s*\S`)
 // hasQueries reports whether a queries directory holds a named query: sqlc
 // refuses a module without one.
 func hasQueries(dir string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	files, err := filesIn(dir, "*.sql")
 	if err != nil {
 		return false, err
 	}
@@ -325,7 +325,7 @@ func (p *project) checkSQL(m string, mods []string) error {
 	// another module is called orders. A real use of that module's schema is
 	// then left to sqlc, which does not know it, and to the module's role.
 	own := map[string]bool{}
-	schema, err := filepath.Glob(p.storeDir(m, "schema", "*.sql"))
+	schema, err := filesIn(p.storeDir(m, "schema"), "*.sql")
 	if err != nil {
 		return err
 	}
@@ -339,7 +339,7 @@ func (p *project) checkSQL(m string, mods []string) error {
 		}
 	}
 	for _, sub := range []string{"schema", "queries"} {
-		files, err := filepath.Glob(p.storeDir(m, sub, "*.sql"))
+		files, err := filesIn(p.storeDir(m, sub), "*.sql")
 		if err != nil {
 			return err
 		}

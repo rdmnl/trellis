@@ -20,7 +20,7 @@ import (
 // the module whose contract's Service has Tenants (scaffold tenants). The
 // registry is recorded in internal/root/tenants_gen.go.
 
-var registryConst = regexp.MustCompile(`(?m)^const tenantRegistry = "([a-z][a-z0-9]*)"$`)
+var registryConst = regexp.MustCompile(`(?m)^const tenantRegistry = "([a-z][a-z0-9]*)"\r?$`)
 
 // tenantRegistry returns the module listing the tenants, or "" when none
 // does yet.
@@ -213,7 +213,7 @@ func (p *project) addServiceMethod(name, methodName, tmplName, tmpl string, d da
 // hasServiceMethod reports whether a hand-written file of an app directory
 // declares the method name on Service.
 func hasServiceMethod(dir, name string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return false, err
 	}

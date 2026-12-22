@@ -17,7 +17,7 @@ const defaultImage = "postgres:18-alpine"
 var testImage = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
 
 var (
-	imageConst = regexp.MustCompile(`(?m)^const Image = "([^"]+)"$`)
+	imageConst = regexp.MustCompile(`(?m)^const Image = "([^"]+)"\r?$`)
 	extEntry   = regexp.MustCompile(`\{Name: "([a-z0-9_-]+)", Version: "([0-9][0-9A-Za-z.]*)"\}`)
 )
 

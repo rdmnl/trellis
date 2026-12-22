@@ -100,6 +100,9 @@ func (p *project) inspect(m string, modules []string) (moduleInfo, error) {
 	if info.jobs, err = p.jobsOf(p.moduleFile(m, "internal", "app")); err != nil {
 		return info, err
 	}
+	if err := checkJobNames(m, info.jobs, p.tenant, p.registry); err != nil {
+		return info, err
+	}
 	info.tickets = exists(p.moduleFile(m, "internal", "app", "tickets.go"))
 	info.jobStats = exists(p.moduleFile(m, "internal", "app", "jobstats.go"))
 	if p.tenant != "" && info.store {
@@ -179,7 +182,7 @@ type adapterNew struct {
 // is Close() error.
 // where names the adapter in its errors.
 func newOf(dir, typ, where string) (adapterNew, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return adapterNew{}, err
 	}
@@ -309,7 +312,7 @@ func (p *project) gatewaysOf(m string) ([]adapterNew, error) {
 // declares whose name is g whatever its capitals (Mailer, OpenAI), or g's
 // with a capital when it declares none. A developer may rename the port so.
 func gatewayPort(appDir, m, g string) (string, error) {
-	files, err := filepath.Glob(filepath.Join(appDir, "*.go"))
+	files, err := filesIn(appDir, "*.go")
 	if err != nil {
 		return "", err
 	}
@@ -352,7 +355,7 @@ func gatewayPort(appDir, m, g string) (string, error) {
 // func(ctx, args []string, in io.Reader, out io.Writer) error, or one
 // without in.
 func cliReadsInput(dir, m string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return false, err
 	}
@@ -468,7 +471,7 @@ func httpOwner(m string) settingsOwner {
 // Settings are read only in a process that serves routes.
 func httpNewOf(dir, m string) (adapterNew, error) {
 	where := "module " + m + ": the httpapi adapter"
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return adapterNew{}, err
 	}
@@ -542,7 +545,7 @@ func ownSettings(a adapterNew, own *settingsInfo, where, form string) (*settings
 
 // callsPortTest reports whether the tests in dir call <g>test.Port.
 func callsPortTest(dir, g string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	files, err := filesIn(dir, "*_test.go")
 	if err != nil {
 		return false, err
 	}
@@ -637,7 +640,7 @@ var runMethod = regexp.MustCompile(`^Run[A-Z][A-Za-z0-9]*$`)
 
 // jobsOf lists the jobs declared in an app directory's hand-written files.
 func (p *project) jobsOf(dir string) ([]jobInfo, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return nil, err
 	}
@@ -1232,7 +1235,7 @@ func (p *project) sync() error {
 func (p *project) syncedFile() string { return p.file("internal", "root", "scaffold_gen.go") }
 
 // syncedLine is the line of syncedFile naming the release.
-var syncedLine = regexp.MustCompile(`(?m)^// Synced by scaffold (v\S+)\.$`)
+var syncedLine = regexp.MustCompile(`(?m)^// Synced by scaffold (v\S+)\.\r?$`)
 
 // changelogURL is where each release's changes are, and what to change by
 // hand after it.

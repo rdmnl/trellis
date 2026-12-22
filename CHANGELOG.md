@@ -81,6 +81,19 @@ only code that broke a rule unnoticed turns red.
   the project that did not list its modules, `tools/sqlc` among them, `enable
   postgres`, `sync` and every other command that runs `go` failed. They now
   run it with `GOWORK=off`, as `lint` and CI do.
+- **Smaller fixes in the commands:**
+  - A project whose path holds a `[` is read like any other;
+    before, its modules' settings, jobs and queries were not found.
+  - A link to nothing at the project's root (an editor's lock file) no
+    longer fails every command that syncs.
+  - Generated files with CRLF line ends, as a checkout on Windows may give
+    them, are still the scaffold's; `sync` took them for files you had
+    taken over, and left them out of date.
+  - `append`, `ctx`, `deliver` and `int64` are refused as names of a module,
+    and so is a pair of jobs whose generated code would declare one name
+    twice (`Sync`, delayed, and `SyncAt`). Both failed at build.
+  - `standin` writes code that compiles for a port's method with a parameter
+    or a result named `s`.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it

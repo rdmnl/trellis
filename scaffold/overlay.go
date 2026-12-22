@@ -77,7 +77,7 @@ func (p *project) roomForKernel() error {
 		if ownedByCapability("internal/kernel/" + d.Name()) {
 			continue
 		}
-		own, err := filepath.Glob(p.file("internal", "kernel", d.Name(), "*.go"))
+		own, err := filesIn(p.file("internal", "kernel", d.Name()), "*.go")
 		if err != nil {
 			return err
 		}

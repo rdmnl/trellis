@@ -241,9 +241,9 @@ func (p *project) eject() error {
 			return err
 		}
 		out := src
-		generated := bytes.HasPrefix(src, []byte(genHeader)) || bytes.HasPrefix(src, []byte(genHeaderHash))
+		generated := generatedSource(src)
 		if generated {
-			out = bytes.TrimPrefix(bytes.TrimPrefix(out, []byte(genHeader)), []byte(genHeaderHash))
+			out = src[headerLen(src):]
 		}
 		out = bytes.ReplaceAll(out, []byte("`go tool scaffold sync`"), []byte(sqlcByHand))
 		if specs {
@@ -397,7 +397,7 @@ func (p *project) copyArchtest(src string) error {
 		}
 	}
 	p.note("created", dst)
-	tests, err := filepath.Glob(p.file("internal", "archtest", "*.go"))
+	tests, err := filesIn(p.file("internal", "archtest"), "*.go")
 	if err != nil {
 		return err
 	}

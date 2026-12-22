@@ -40,7 +40,7 @@ func (c *projectConsts) Import(path string) (*types.Package, error) {
 		return pkg, nil
 	}
 	c.pkgs[path] = nil // an import cycle stops here
-	names, err := filepath.Glob(filepath.Join(c.p.root, filepath.FromSlash(rel), "*.go"))
+	names, err := filesIn(filepath.Join(c.p.root, filepath.FromSlash(rel)), "*.go")
 	if err != nil {
 		return nil, err
 	}

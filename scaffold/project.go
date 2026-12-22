@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,6 +135,30 @@ func (p *project) isModule(m string) bool {
 	return exists(p.moduleFile(m, m+".go"))
 }
 
+// filesIn lists the entries of dir whose name matches pattern, with dir's
+// path, sorted; none when dir does not exist. filepath.Glob would read the
+// project's own path as a pattern too, and find nothing under a [.
+func filesIn(dir, pattern string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		ok, err := filepath.Match(pattern, e.Name())
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
+}
+
 func exists(name string) bool {
 	_, err := os.Stat(name)
 	return err == nil
@@ -163,21 +188,24 @@ func (p *project) collectGarbage() error {
 			return false
 		}
 		defer f.Close()
-		// genHeaderHash is a byte shorter than genHeader: read what the file
-		// has, up to genHeader's length, and match either as a prefix.
-		head := make([]byte, len(genHeader))
+		// The headers differ in length: read what the file has, up to the
+		// longest, with CRLF, and match any as a prefix.
+		head := make([]byte, len(genHeader)+2)
 		n, err := io.ReadFull(f, head)
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return false
 		}
-		return bytes.HasPrefix(head[:n], []byte(genHeader)) || bytes.HasPrefix(head[:n], []byte(genHeaderHash))
+		return generatedSource(head[:n])
 	}
-	roots, err := filepath.Glob(p.file("*"))
+	roots, err := filesIn(p.root, "*")
 	if err != nil {
 		return err
 	}
 	for _, r := range roots {
 		info, err := os.Stat(r)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // a link to nothing: an editor's lock, a build's old result
+		}
 		if err != nil {
 			return err
 		}
@@ -491,8 +519,20 @@ func (p *project) writeGenerated(name string, src []byte) error {
 }
 
 // generatedSource reports whether src begins with scaffold's header.
-func generatedSource(src []byte) bool {
-	return bytes.HasPrefix(src, []byte(genHeader)) || bytes.HasPrefix(src, []byte(genHeaderHash))
+func generatedSource(src []byte) bool { return headerLen(src) > 0 }
+
+// headerLen is the length of scaffold's header at the start of src, 0 when
+// it has none. A checkout may have given it CRLF line ends: the file is
+// scaffold's all the same.
+func headerLen(src []byte) int {
+	for _, h := range []string{genHeader, genHeaderHash} {
+		for _, h := range []string{h, strings.ReplaceAll(h, "\n", "\r\n")} {
+			if bytes.HasPrefix(src, []byte(h)) {
+				return len(h)
+			}
+		}
+	}
+	return 0
 }
 
 // AnyRetryAfter reports whether one of d.Jobs has a wait of its own.

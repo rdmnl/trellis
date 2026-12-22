@@ -22,9 +22,15 @@ import (
 // tenancyName returns the service's word for a tenant, or "" without
 // tenancy.
 func (p *project) tenancyName() (string, error) {
-	files, err := filepath.Glob(p.file("internal", "kernel", "*", "tenancy_gen.go"))
+	packages, err := filesIn(p.file("internal", "kernel"), "*")
 	if err != nil {
 		return "", err
+	}
+	var files []string
+	for _, dir := range packages {
+		if name := filepath.Join(dir, "tenancy_gen.go"); exists(name) {
+			files = append(files, name)
+		}
 	}
 	switch len(files) {
 	case 0:
@@ -159,7 +165,7 @@ func (p *project) enableTenancy(name string) error {
 // declaresFunc reports whether the package in dir declares function fn, in
 // a hand-written file.
 func declaresFunc(dir, fn string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return false, err
 	}
@@ -325,7 +331,7 @@ func TestMigrations(t *testing.T) {
 // callsIn reports whether the code of the package in dir, not its tests,
 // refers to pkg.name (a package's name as imported, unrenamed).
 func callsIn(dir, pkg, name string) (bool, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return false, err
 	}

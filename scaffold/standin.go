@@ -213,7 +213,7 @@ func (p *project) addImports(name string, paths ...string) error {
 // package declares are its own; an interface of another package's
 // (io.Closer) is refused. It returns the imports the stubs need.
 func portStubs(dir, port string) ([]string, string, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return nil, "", err
 	}
@@ -320,13 +320,13 @@ func stubsOf(methods []portMethod) ([]string, string, error) {
 		if !ok {
 			continue // collectMethods keeps only methods
 		}
-		ctx := ""
+		var ctx *ast.Ident
 		for _, prm := range ft.Params.List {
 			if len(prm.Names) == 0 {
 				prm.Names = []*ast.Ident{ast.NewIdent("_")}
 			}
 			if sel, ok := prm.Type.(*ast.SelectorExpr); ok && nodeText(fset, sel) == "context.Context" && prm.Names[0].Name != "_" {
-				ctx = prm.Names[0].Name
+				ctx = prm.Names[0]
 			}
 		}
 		if ft.Results != nil {
@@ -336,6 +336,7 @@ func stubsOf(methods []portMethod) ([]string, string, error) {
 				}
 			}
 		}
+		freeReceiver(ft)
 		mentioned := map[string]bool{}
 		qualify(ft, mentioned)
 		for n := range mentioned {
@@ -351,8 +352,8 @@ func stubsOf(methods []portMethod) ([]string, string, error) {
 		sig := nodeText(fset, ft)
 		fmt.Fprintf(&b, "\n// %s logs the call and returns zero values: write what stands in for\n// the service.\n", m.Names[0].Name)
 		fmt.Fprintf(&b, "func (s *Standin) %s%s {\n", m.Names[0].Name, strings.TrimPrefix(sig, "func"))
-		if ctx != "" {
-			fmt.Fprintf(&b, "\ts.logger.InfoContext(%s, %q)\n", ctx, "stand-in: "+m.Names[0].Name)
+		if ctx != nil {
+			fmt.Fprintf(&b, "\ts.logger.InfoContext(%s, %q)\n", ctx.Name, "stand-in: "+m.Names[0].Name)
 		} else {
 			fmt.Fprintf(&b, "\ts.logger.Info(%q)\n", "stand-in: "+m.Names[0].Name)
 		}
@@ -367,6 +368,32 @@ func stubsOf(methods []portMethod) ([]string, string, error) {
 		imports = append(imports, spec)
 	}
 	return imports, b.String(), nil
+}
+
+// freeReceiver renames a parameter or result of ft named s, the stand-in's
+// receiver: a method may not declare both.
+func freeReceiver(ft *ast.FuncType) {
+	taken := map[string]bool{}
+	var s *ast.Ident
+	for _, l := range []*ast.FieldList{ft.Params, ft.Results} {
+		if l == nil {
+			continue
+		}
+		for _, f := range l.List {
+			for _, n := range f.Names {
+				taken[n.Name] = true
+				if n.Name == "s" {
+					s = n
+				}
+			}
+		}
+	}
+	if s == nil {
+		return
+	}
+	for i := 1; taken[s.Name]; i++ {
+		s.Name = fmt.Sprintf("s%d", i)
+	}
 }
 
 // qualify rewrites, in ft, each exported name of the app package to app.Name,

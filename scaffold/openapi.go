@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 // openapiModules are the JSON Schema validator's modules enable openapi
@@ -27,7 +26,7 @@ func (p *project) enableOpenAPI() error {
 	if err := p.checkArchtestTest(); err != nil {
 		return err
 	}
-	specs, err := filepath.Glob(p.file("api", "openapi", "*.yaml"))
+	specs, err := filesIn(p.file("api", "openapi"), "*.yaml")
 	if err != nil {
 		return err
 	}

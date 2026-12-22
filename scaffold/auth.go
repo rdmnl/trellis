@@ -9,7 +9,6 @@ import (
 	"go/token"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -179,7 +178,7 @@ type scopeInfo struct {
 // scopesOf lists the scopes module m's contract declares, in every
 // non-test file of its package, and checks each is named after m.
 func (p *project) scopesOf(m string) ([]scopeInfo, error) {
-	files, err := filepath.Glob(p.moduleFile(m, "*.go"))
+	files, err := filesIn(p.moduleFile(m), "*.go")
 	if err != nil {
 		return nil, err
 	}

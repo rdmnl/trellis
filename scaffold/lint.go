@@ -120,7 +120,7 @@ func (p *project) archtestDir() (string, error) {
 // declare, each once: every archtest.Build written there. None is what
 // archtest checks then, linux/amd64 without cgo.
 func buildsOf(dir string) ([]build, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	files, err := filesIn(dir, "*_test.go")
 	if err != nil {
 		return nil, err
 	}

@@ -19,8 +19,9 @@ var (
 )
 
 // reserved are names a module cannot take: the structure's own package
-// names, the packages generated code imports, catch-all names, and Go's
-// keywords and common predeclared identifiers.
+// names, the packages generated code imports and the names it uses beside a
+// module's package, catch-all names, and Go's keywords and common predeclared
+// identifiers.
 var reserved = map[string]bool{}
 
 func init() {
@@ -29,6 +30,7 @@ func init() {
 		httpapi store worker publisher events client sqlcdb outbox migrate jobs
 		eventbus httpjson lifecycle postgres jobqueue river http slog context errors fmt json uuid time
 		env settings gateway tx telemetry auth authtest caller logger ticket tickettest scopes
+		append ctx deliver int64
 		util utils common misc helper helpers base shared lib types model models
 		vendor testdata public extensions main init objects cli io fs os embed maps strings slices
 		break case chan const continue default defer else fallthrough for func go goto
@@ -93,7 +95,7 @@ var appTypes = map[string]bool{
 // declaredIn returns where a file of the package in dir declares one of
 // names at its top level, or "" when none does.
 func declaredIn(dir string, names ...string) (string, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return "", err
 	}
@@ -154,6 +156,33 @@ func checkJobName(n string) error {
 		return fmt.Errorf("job name %q: a job name does not end in Attempts, RetryAfter, Timeout, UniqueFor, UniqueWhileQueued, Delayed, MaxRunning or SharedLimit, the suffixes of its constants", n)
 	case appTypes[n]:
 		return fmt.Errorf("job name %q is the name of a type the app has, or gets with a capability; name the job after what it does", n)
+	}
+	return nil
+}
+
+// checkJobNames refuses two jobs of module m whose options make generated
+// code declare one name twice: with SyncDelayed, Sync has EnqueueSyncAt, which
+// is SyncAt's Enqueue too; a per-tenant Sync has a syncEachWorker, SyncEach's.
+func checkJobNames(m string, jobs []jobInfo, tenant, registry string) error {
+	by := map[string]string{} // a generated name: the job it is for
+	for _, j := range jobs {
+		n := unexported(j.Name)
+		names := []string{"Enqueue" + j.Name, n + "Args", n + "Worker"}
+		if j.Delayed {
+			names = append(names, "Enqueue"+j.Name+"At")
+		}
+		if j.PerTenant {
+			names = append(names, "Enqueue"+j.Name+"ForEvery"+exported(tenant), n+"EachArgs", n+"EachWorker")
+			if m != registry {
+				by["tenantAddedWorker"], by["tenantRemovedWorker"] = "the module's list of "+tenant+"s", "the module's list of "+tenant+"s"
+			}
+		}
+		for _, name := range names {
+			if other, ok := by[name]; ok && other != j.Name {
+				return fmt.Errorf("module %s: job %s and %s would both have %s in generated code; rename the job", m, j.Name, other, name)
+			}
+			by[name] = j.Name
+		}
 	}
 	return nil
 }

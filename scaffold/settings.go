@@ -284,7 +284,7 @@ func gatewaySettingsOf(dir, m, g string, standin bool) (*settingsInfo, error) {
 
 // parseSettings is settingsOf, its errors not yet naming the guide.
 func parseSettings(dir string, owner settingsOwner) (*settingsInfo, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	files, err := filesIn(dir, "*.go")
 	if err != nil {
 		return nil, err
 	}
