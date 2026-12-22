@@ -12,5 +12,5 @@
   <path d="M60 60 C 72 44, 92 42, 98 46 C 96 60, 82 72, 60 60 Z" fill="#7BD88F" stroke="#0B5E3A" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M60 60 L84 51" stroke="#0B5E3A" stroke-width="2" stroke-linecap="round"/>
   <!-- Wordmark -->
-  <text x="132" y="82" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-1" fill="#1F2937">trellis</text>
+  <text x="132" y="82" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-1" fill="#1B7FA6">trellis</text>
 </svg>

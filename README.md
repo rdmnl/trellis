@@ -1,8 +1,5 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
-    <img alt="trellis" src=".github/assets/logo.svg" width="330">
-  </picture>
+  <img alt="trellis" src=".github/assets/logo.svg" width="330">
 </h1>
 
 <p align="center">
