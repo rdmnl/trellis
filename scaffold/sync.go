@@ -1293,8 +1293,7 @@ func (p *project) syncCapabilities(mods []string) (capabilities, error) {
 		return c, fmt.Errorf("tenancy (internal/kernel/%s) needs postgres and auth enabled", c.tenant)
 	}
 	if p.registry != "" && !slices.Contains(mods, p.registry) {
-		return c, fmt.Errorf("the module listing the %ss, %s (internal/root/tenants_gen.go), does not exist: make another the registry with scaffold tenants <module>",
-			c.tenant, p.registry)
+		return c, registryGone(c.tenant, p.registry)
 	}
 	for _, o := range []struct {
 		on   bool

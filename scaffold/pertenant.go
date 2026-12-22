@@ -93,7 +93,7 @@ func (p *project) setTenantRegistry(m string) error {
 	if err := p.sync(); err != nil {
 		return err
 	}
-	if current != "" {
+	if current != "" && p.isModule(current) {
 		p.changes = append(p.changes, fmt.Sprintf("note: module %s no longer lists the %ss; its Tenants (in its contract and app) is its own code now: remove it if nothing else uses it", current, tenant))
 	}
 	return nil

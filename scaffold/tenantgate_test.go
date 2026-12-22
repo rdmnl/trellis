@@ -65,4 +65,23 @@ func TestTenantGate(t *testing.T) {
 	contains(p.file("internal", "root", "modules_gen.go"), "built.readOnly = accountsMod.ReadOnly")
 	goCmd(t, p.root, "build", "./...")
 	checkRules(t, p.root)
+
+	// The registry removed, a command says so, and making another the
+	// registry keeps the gate on.
+	must(p.newModule("members"))
+	must(os.RemoveAll(p.moduleFile("accounts")))
+	p, err := openProject(p.root) // as the next command does
+	must(err)
+	const gone = "accounts (internal/root/tenants_gen.go), does not exist: make another the registry"
+	refused("sync without the registry's module", p.sync(), gone)
+	refused("the gate without the registry's module", p.enableTenantGate(), gone)
+	p.changes = nil
+	must(p.setTenantRegistry("members"))
+	contains(p.moduleFile("members", "members.go"), "ReadOnly(ctx context.Context, id uuid.UUID) error")
+	contains(p.file("internal", "root", "modules_gen.go"), "built.readOnly = membersMod.ReadOnly")
+	contains(p.file("internal", "root", "platform_gen.go"), "a.GateWrites(readOnly, open)")
+	if c := strings.Join(p.changes, "\n"); strings.Contains(c, "accounts no longer lists") {
+		t.Errorf("a removed module is said to have code left:\n%s", c)
+	}
+	goCmd(t, p.root, "build", "./...")
 }

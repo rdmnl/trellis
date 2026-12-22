@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 )
 
@@ -13,10 +17,19 @@ import (
 // registry's contract has ReadOnly.
 
 // tenantGate reports whether the gate is on: the registry's contract
-// declares ReadOnly.
+// declares ReadOnly. When the registry is no module any more (removed or
+// renamed), whether it was on at the last sync, so that making another the
+// registry keeps it on.
 func (p *project) tenantGate() (bool, error) {
 	if p.tenant == "" || p.registry == "" {
 		return false, nil
+	}
+	if !p.isModule(p.registry) {
+		src, err := os.ReadFile(p.file("internal", "root", "platform_gen.go"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return bytes.Contains(src, []byte("a.GateWrites(")), err
 	}
 	return serviceHas(p.moduleFile(p.registry, p.registry+".go"), "ReadOnly")
 }
@@ -39,6 +52,8 @@ func (p *project) enableTenantGate() error {
 	switch {
 	case registry == "":
 		return fmt.Errorf("the registry module says which %ss are read-only: make one the registry first (scaffold tenants <module>)", tenant)
+	case !p.isModule(registry):
+		return registryGone(tenant, registry)
 	case !p.openapi():
 		return fmt.Errorf("the API spec marks the writes that stay open while a %s is read-only (x-tenant-read-only): enable openapi first (scaffold enable openapi)", tenant)
 	}
@@ -53,6 +68,12 @@ func (p *project) enableTenantGate() error {
 		return err
 	}
 	return p.sync()
+}
+
+// registryGone is the error of a project whose registry is no module.
+func registryGone(tenant, registry string) error {
+	return fmt.Errorf("the module listing the %ss, %s (internal/root/tenants_gen.go), does not exist: make another the registry with scaffold tenants <module>",
+		tenant, registry)
 }
 
 // addReadOnly gives module m's contract ReadOnly, and its app a stub and a

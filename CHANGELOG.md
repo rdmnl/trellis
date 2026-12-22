@@ -66,6 +66,11 @@ only code that broke a rule unnoticed turns red.
   A record at ERROR whose error was a nil `*T` in an `error`, alone or
   wrapped, panicked in the reporter, and so in the code that logged it. It is
   now reported as `<nil>`, as `slog` logs it.
+- **A registry module that was removed or renamed can be replaced.** With
+  the tenant gate on, every command failed to open the missing module's
+  contract, `scaffold tenants <module>` too, which makes another module the
+  registry. The commands now say what to do, and the new registry gets
+  `ReadOnly`, so the gate stays on.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it
