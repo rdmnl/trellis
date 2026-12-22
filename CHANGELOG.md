@@ -31,7 +31,7 @@ only code that broke a rule unnoticed turns red.
   the test program that go generates for package `<x>`: one without tests of
   its own was left out, so no rule looked at its code.
 
-## scaffold/v0.25.4
+## scaffold/v0.26.0
 
 ### Fixed
 
@@ -52,6 +52,10 @@ only code that broke a rule unnoticed turns red.
   delete the same rows, so once a consumer had records over 7 days old, its
   messages were handled one at a time, and could time out behind a slow
   handler. Each now skips the rows another is deleting.
+- **`Limits.Take` counts every use.** Each call also deletes a few keys whose
+  window ended over an hour ago. A key used again at that moment could be
+  deleted with its new count, so the use was not counted against its limit.
+  The deletion now leaves out a key that is in use.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it

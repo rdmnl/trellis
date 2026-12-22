@@ -583,6 +583,51 @@ func TestLimits(t *testing.T) {
 	}
 }
 
+// TestLimitsKeepsAKeyCountedAgain: a key whose window ended long ago, and
+// that is used again as another use forgets such keys, keeps its new count.
+func TestLimitsKeepsAKeyCountedAgain(t *testing.T) {
+	db := postgrestest.New(t, "m", fstest.MapFS{})
+	ctx := t.Context()
+	if _, err := db.Exec(ctx, "INSERT INTO "+postgres.LimitCounts+" (key, used, window_end) VALUES ('back', 5, now() - interval '2 hours')"); err != nil {
+		t.Fatal(err)
+	}
+	// What Take does for the key's use, committed only once another use has
+	// had time to find the key's window ended.
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // committed below, unless the test failed
+	if _, err := tx.Exec(ctx, "UPDATE "+postgres.LimitCounts+" SET used = 1, window_end = now() + interval '1 hour' WHERE key = 'back'"); err != nil {
+		t.Fatal(err)
+	}
+	other := make(chan error, 1)
+	go func() {
+		_, _, err := postgres.NewLimits(db).Take(ctx, "other", 1, time.Hour)
+		other <- err
+	}()
+	waited := false
+	select {
+	case err = <-other:
+	case <-time.After(time.Second):
+		waited = true
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if waited {
+		t.Error("a use of one key waited for a use of another")
+		err = <-other
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var used int
+	if err := db.QueryRow(ctx, "SELECT coalesce(sum(used), 0) FROM "+postgres.LimitCounts+" WHERE key = 'back'").Scan(&used); err != nil || used != 1 {
+		t.Errorf("the key used again counts %d uses (%v), want 1", used, err)
+	}
+}
+
 // TestPoolPing: the pool's own ping, GET /readyz's database check, needs no
 // module; every other checkout for no module is still refused.
 func TestPoolPing(t *testing.T) {

@@ -1310,8 +1310,10 @@ func (l *Limits) Take(ctx context.Context, key string, limit int, window time.Du
 	if err != nil {
 		return false, 0, fmt.Errorf("postgres: count a use of %s: %w", key, err)
 	}
+	// A row another transaction holds is being counted again, and so is to
+	// keep, or being deleted already.
 	if _, err := l.db.Exec(ctx, "DELETE FROM "+LimitCounts+" WHERE key IN (SELECT key FROM "+LimitCounts+
-		" WHERE window_end < now() - interval '1 hour' LIMIT $1)", limitsPrune); err != nil {
+		" WHERE window_end < now() - interval '1 hour' LIMIT $1 FOR UPDATE SKIP LOCKED)", limitsPrune); err != nil {
 		return false, 0, fmt.Errorf("postgres: forget ended windows: %w", err)
 	}
 	if used <= limit {
