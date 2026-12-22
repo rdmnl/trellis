@@ -118,3 +118,8 @@ To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 ## License
 
 trellis is licensed under the [Apache License 2.0](LICENSE).
+
+The code that `scaffold` writes into your project is yours: you may use,
+change and license it however you like, with no attribution required. The
+Apache License still covers trellis itself, including the `archtest` module
+your project imports.
