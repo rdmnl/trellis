@@ -236,7 +236,9 @@ func (p *project) goVersion() (string, error) {
 	return "", fmt.Errorf("go.mod: no go directive")
 }
 
-// goCmd runs the go command in the repository.
+// goCmd runs the go command in the repository, on its own modules: a
+// workspace (go.work) around it need not list them, tools/sqlc least of all,
+// and is not the project's, which CI builds without one.
 func (p *project) goCmd(args ...string) (err error) {
 	for _, name := range p.goFiles() {
 		if err := p.journal.before(name); err != nil {
@@ -249,7 +251,7 @@ func (p *project) goCmd(args ...string) (err error) {
 		}
 	}()
 	cmd := exec.CommandContext(interrupt, "go", args...)
-	cmd.Dir = p.root
+	cmd.Dir, cmd.Env = p.root, append(os.Environ(), "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, out)
 	}

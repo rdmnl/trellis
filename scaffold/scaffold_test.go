@@ -605,6 +605,38 @@ func TestJobsAndInboxes(t *testing.T) {
 	checkRules(t, p.root)
 }
 
+// TestInAWorkspace: a go.work that does not list the project's modules, or
+// only its first, does not keep the commands from running go.
+func TestInAWorkspace(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := func(text string) { must(os.WriteFile(p.file("go.work"), []byte("go 1.27.5\n"+text), 0o644)) }
+	work("\nuse .\n")
+	must(p.enable("postgres")) // runs go in tools/sqlc, a module of its own
+	must(p.newModule("orders"))
+	must(p.addAdapter("orders", "store"))
+	store := p.storeDir("orders")
+	must(os.MkdirAll(filepath.Join(store, "queries"), 0o755))
+	must(os.WriteFile(filepath.Join(store, "queries", "orders.sql"), []byte("-- name: One :one\nSELECT 1::int AS n;\n"), 0o644))
+	must(p.sync())
+	if !exists(filepath.Join(store, "sqlcdb", "orders.sql.go")) {
+		t.Error("sync did not run sqlc")
+	}
+	work("")
+	must(p.enable("auth"))
+	if src, err := os.ReadFile(p.file("go.work")); err != nil || string(src) != "go 1.27.5\n" {
+		t.Errorf("the workspace's file is changed: %q (%v)", src, err)
+	}
+	if _, _, err := p.archtestSource(); err != nil {
+		t.Errorf("eject does not find archtest: %v", err)
+	}
+}
+
 // TestSubscriberHelpers: a function named convert<Name> beside an event's
 // converter is a helper, unless it takes an event nothing converts.
 func TestSubscriberHelpers(t *testing.T) {

@@ -340,7 +340,7 @@ func ownName(path string) string {
 // project pins, in the module cache.
 func (p *project) archtestSource() (dir, version string, err error) {
 	cmd := exec.Command("go", "list", "-m", "-f", "{{.Dir}} {{.Version}}", archtestModule)
-	cmd.Dir = p.root
+	cmd.Dir, cmd.Env = p.root, append(os.Environ(), "GOWORK=off")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", "", fmt.Errorf("find %s: %w", archtestModule, err)

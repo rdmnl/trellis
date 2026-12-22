@@ -170,7 +170,7 @@ func (p *project) mkdirAll(dir string) error {
 // goFiles are the files the go command writes, in the project's modules.
 func (p *project) goFiles() []string {
 	return []string{
-		p.file("go.mod"), p.file("go.sum"), p.file("go.work"), p.file("go.work.sum"),
+		p.file("go.mod"), p.file("go.sum"),
 		p.file("tools", "sqlc", "go.mod"), p.file("tools", "sqlc", "go.sum"),
 	}
 }

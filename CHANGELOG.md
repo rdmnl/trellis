@@ -77,6 +77,10 @@ only code that broke a rule unnoticed turns red.
   generated `Subscribe` did not compile. Only the events the other module
   declares count now. A converter whose name matches no event is refused by
   `sync`, naming the event it takes.
+- **The commands work inside a Go workspace.** With a `go.work` in or above
+  the project that did not list its modules, `tools/sqlc` among them, `enable
+  postgres`, `sync` and every other command that runs `go` failed. They now
+  run it with `GOWORK=off`, as `lint` and CI do.
 - **Tenancy can be enabled after an objects adapter.** The adapter had no
   `global.go`, which the module's generated assembly calls, so the project no
   longer compiled (`undefined: objects.Global`). `sync` now creates it, as it
