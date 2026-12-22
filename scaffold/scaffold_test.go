@@ -605,6 +605,73 @@ func TestJobsAndInboxes(t *testing.T) {
 	checkRules(t, p.root)
 }
 
+// TestEventsOfAModuleWithoutAStore: with postgres, a module that only
+// publishes has an outbox too, as every subscriber's inbox takes only events
+// with an outbox's ID: published in-process, they would be dropped.
+func TestEventsOfAModuleWithoutAStore(t *testing.T) {
+	p := newProject(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(p.enable("postgres"))
+	must(p.newModule("orders"))
+	must(p.newModule("mail"))
+	must(p.addEvent("orders", "Paid"))
+	must(p.addSubscription("mail", "orders", "Paid"))
+
+	migrate, err := os.ReadFile(p.file("internal", "root", "migrate_gen.go"))
+	must(err)
+	if !strings.Contains(string(migrate), `{"orders", nil, postgres.Tables{}}`) {
+		t.Errorf("a module with events alone gets no schema, and so no outbox:\n%s", migrate)
+	}
+
+	// What orders publishes reaches a subscriber with the ID an inbox needs.
+	const test = `package publisher
+
+import (
+	"context"
+	"log/slog"
+	"testing"
+	"time"
+
+	"MODULE/internal/modules/orders"
+	"MODULE/internal/platform/eventbus"
+	"MODULE/internal/platform/postgres/postgrestest"
+)
+
+func TestPaidIsRelayed(t *testing.T) {
+	db := postgrestest.New(t, "orders", nil)
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	bus := eventbus.New(nil)
+	got := ""
+	eventbus.Subscribe(bus, func(ctx context.Context, _ orders.Paid) error {
+		got, _ = eventbus.ID(ctx)
+		stop()
+		return nil
+	})
+	if err := New(db).PublishPaid(ctx, orders.Paid{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Relay(ctx, db, bus, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if got != "orders/1" {
+		t.Errorf("the event was delivered with ID %q, want orders/1", got)
+	}
+}
+`
+	name := p.moduleFile("orders", "internal", "adapter", "publisher", "publisher_gen_test.go")
+	must(os.WriteFile(name, []byte(strings.ReplaceAll(test, "MODULE", p.modPath)), 0o644))
+	goCmd(t, p.root, "vet", "./...")
+	goCmd(t, p.root, "test", "-count=1", "./...")
+	must(os.Remove(name))
+	checkRules(t, p.root)
+}
+
 // TestJobRetries: <Job>Attempts and <Job>RetryAfter constants reach
 // River through the generated code, which states each job's retries; a
 // value that is not one is refused.

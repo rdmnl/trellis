@@ -1377,8 +1377,9 @@ func (p *project) syncModules(mods []string, c capabilities) (*wiring, error) {
 			listMods[m] = true
 		}
 		g[m] = info.deps
-		// A module needs its own pool for its store, its inbox or its jobs.
-		dbMods[m] = pg && (info.store || len(info.subs) > 0 || len(info.jobs) > 0)
+		// A module needs the database for its store, its inbox, its jobs or the
+		// outbox of its events: an inbox takes only events with an outbox's ID.
+		dbMods[m] = pg && (info.store || len(info.subs) > 0 || len(info.jobs) > 0 || len(info.events) > 0)
 		if pg && (len(info.subs) > 0 || len(info.jobs) > 0) {
 			queueMods[m] = true
 		}

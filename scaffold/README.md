@@ -395,7 +395,8 @@ search path, so SQL names the module's tables unqualified.
   `Run`, publishes the recorded events on the bus, oldest first, and
   deletes them. Only one relay per module delivers at a time, across every
   instance. The `outbox` table belongs to `platform/postgres`, and a
-  module's own SQL never names it.
+  module's own SQL never names it. A module that publishes events has a
+  schema and an outbox even when it has no store.
 - **An event that fails to publish is tried again, in order.** It stays
   with its error (`last_error`) and is tried again after 1 s, then twice as
   long each time, up to every 10 minutes; the events after it wait, so the

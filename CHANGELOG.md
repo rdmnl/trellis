@@ -15,6 +15,15 @@ than what changed.
 
 ## scaffold/v0.25.4
 
+### Fixed
+
+- **With postgres, no event of a module without a store is lost.** A module
+  that published events but had no store, job or subscription of its own
+  published them in-process, without the ID its subscribers' inboxes need:
+  each refused the event, which was logged and never delivered, while the
+  publisher saw no error. Such a module now has a schema and an outbox, as
+  every other that publishes.
+
 ### Changed
 
 - **Error reports sent to Sentry are scrubbed of personal data.** Before an
@@ -27,6 +36,13 @@ than what changed.
   a `fmt.Stringer`, a `[]byte`) is sent as scrubbed text. What the service
   logs itself is unchanged. See [Errors in
   Sentry](scaffold/README.md#errors-in-sentry).
+
+### Migrate by hand
+
+- With postgres, when a module publishes events and has no store, job or
+  subscription: run `cmd/migrate` before the new version of the service, as
+  it creates the module's role, schema and outbox. An event lost before is
+  not sent again.
 
 ## scaffold/v0.25.3
 
