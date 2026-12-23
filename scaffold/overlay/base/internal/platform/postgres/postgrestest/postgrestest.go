@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -235,7 +236,12 @@ func startContainer() (string, error) {
 	}
 	running, err := docker("inspect", "-f", "{{.State.Running}}", Container())
 	switch {
+	case errors.Is(err, errNoAnswer):
+		return "", err
 	case err != nil: // no such container yet
+		if err := haveImage(downloadWithin); err != nil {
+			return "", err
+		}
 		_, err = docker("run", "-d", "--name", Container(), "-e", "POSTGRES_PASSWORD="+password,
 			"-p", "127.0.0.1::5432", Image)
 		if err != nil && !strings.Contains(err.Error(), "already in use") { // another test binary won the race
@@ -270,8 +276,41 @@ func startContainer() (string, error) {
 	}
 }
 
-func docker(args ...string) (string, error) {
-	out, err := exec.Command("docker", args...).CombinedOutput()
+// How long Docker gets to answer, and to download the Image: less than go
+// test gives a package by default (10 minutes), so that a test that waits
+// for Docker says so.
+const (
+	answerWithin   = time.Minute
+	downloadWithin = 5 * time.Minute
+)
+
+// errNoAnswer is Docker taking too long.
+var errNoAnswer = errors.New("no answer from Docker in time")
+
+// haveImage downloads the Image within limit when Docker does not have it.
+// docker run would too, but silently, for as long as it takes.
+func haveImage(limit time.Duration) error {
+	if _, err := docker("image", "inspect", "-f", "{{.Id}}", Image); err == nil || errors.Is(err, errNoAnswer) {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "postgrestest: downloading the image %s, once\n", Image)
+	if _, err := dockerWithin(limit, "pull", "-q", Image); err != nil {
+		return fmt.Errorf("download the image (docker pull %s does it by hand): %w", Image, err)
+	}
+	return nil
+}
+
+func docker(args ...string) (string, error) { return dockerWithin(answerWithin, args...) }
+
+func dockerWithin(limit time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.WaitDelay = time.Second // for a process of its own that outlives it
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("docker %s: %w (%s)", args[0], errNoAnswer, limit)
+	}
 	if err != nil {
 		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}

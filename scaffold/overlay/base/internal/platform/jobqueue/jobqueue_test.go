@@ -726,3 +726,83 @@ func TestAJobsPanicIsLoggedOnce(t *testing.T) {
 		t.Errorf("what is sent holds what the job panicked with:\n%s", sent.String())
 	}
 }
+
+// TestRiversReportOfAPanic: River's report of a job's panic is dropped, as
+// HandlePanic logs it; its report that HandlePanic itself panicked is not.
+func TestRiversReportOfAPanic(t *testing.T) {
+	var own lines
+	logger := jobqueue.Quiet(slog.New(slog.NewTextHandler(&own, nil)))
+	logger.Error("a job's", "job_id", 1, "kind", "m.Panics", "panic_val", "x")
+	logger.Error("the handler's", "function_name", "HandlePanic", "panic_val", "x")
+	if s := own.String(); strings.Contains(s, "a job's") || !strings.Contains(s, "the handler's") {
+		t.Errorf("logged:\n%s", s)
+	}
+}
+
+type stopArgs struct {
+	Late bool `json:"late"` // panics only once it is cut short, else as soon as the service stops
+}
+
+func (stopArgs) Kind() string { return "m.PanicsAtStop" }
+
+type stopWorker struct {
+	river.WorkerDefaults[stopArgs]
+	started  chan struct{}
+	stopping <-chan struct{}
+}
+
+func (w *stopWorker) Work(ctx context.Context, job *river.Job[stopArgs]) error {
+	return jobqueue.Work(ctx, job.JobRow, func(ctx context.Context) error {
+		w.started <- struct{}{}
+		<-w.stopping
+		if job.Args.Late {
+			<-ctx.Done()
+		}
+		panic("boom while stopping")
+	})
+}
+
+// TestAPanicAtAStop: jobs that panic while the queue stops, in the time they
+// get to finish or once they are cut short, are logged, and do not keep it
+// from stopping.
+func TestAPanicAtAStop(t *testing.T) {
+	for name, late := range map[string]bool{"in time": false, "cut short": true} {
+		t.Run(name, func(t *testing.T) {
+			db := postgrestest.New(t, "m", fstest.MapFS{})
+			var own lines
+			q := jobqueue.New(db, slog.New(slog.NewJSONHandler(&own, nil)), 50*time.Millisecond)
+			jobqueue.StopWithin(q, time.Second)
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			const jobs = 3
+			w := &stopWorker{started: make(chan struct{}, jobs), stopping: ctx.Done()}
+			jobqueue.Add(q, w)
+			for range jobs {
+				if err := q.Insert(t.Context(), stopArgs{Late: late}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := make(chan error, 1)
+			go func() { done <- q.Run(ctx) }()
+			for range jobs {
+				select {
+				case <-w.started:
+				case <-time.After(15 * time.Second):
+					t.Fatal("the jobs did not start")
+				}
+			}
+			stop()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("Run: %v", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatalf("the queue does not stop; it logged:\n%s", own.String())
+			}
+			if n := strings.Count(own.String(), `"msg":"job panicked"`); n != jobs {
+				t.Errorf("%d panics logged, want %d:\n%s", n, jobs, own.String())
+			}
+		})
+	}
+}

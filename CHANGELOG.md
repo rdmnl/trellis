@@ -13,6 +13,19 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## scaffold/v0.27.1
+
+### Fixed
+
+- **A test that waits for Docker to download an image says so.** On a
+  machine without it, the first test to need PostgreSQL or the object store
+  hung, with no output, for as long as the download took. `postgrestest` and
+  `storagetest` now say they download it, and fail after 5 minutes with the
+  `docker pull` to run by hand; any other answer of Docker's gets a minute.
+- **River's report that the platform's own panic handler panicked is logged
+  again.** v0.27.0 dropped it with River's report of the job's panic, which
+  the platform logs itself.
+
 ## scaffold/v0.27.0
 
 **The default changes what existing services send.** The collector and

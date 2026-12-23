@@ -502,12 +502,15 @@ func (h warnings) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h warnings) Handle(ctx context.Context, r slog.Record) error {
-	panicked := false
+	// River reports a panic of HandlePanic's own too, with the function's
+	// name: that one nothing else logs.
+	panicked, ofHandler := false, false
 	r.Attrs(func(a slog.Attr) bool {
-		panicked = a.Key == "panic_val"
-		return !panicked
+		panicked = panicked || a.Key == "panic_val"
+		ofHandler = ofHandler || a.Key == "function_name"
+		return true
 	})
-	if panicked {
+	if panicked && !ofHandler {
 		return nil
 	}
 	return h.Handler.Handle(ctx, r)
