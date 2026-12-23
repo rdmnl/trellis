@@ -198,6 +198,22 @@ func helpCommands(logger *slog.Logger) map[string]map[string]command {
 }
 `
 
+// tmplRootTelemetry is internal/root/telemetry.go, written once.
+const tmplRootTelemetry = `package root
+
+// safeKeys are the attributes of this service's logs and spans that may be
+// sent as they are to an error tracker or a collector outside the region its
+// data stays in, besides the scaffold's own
+// (go tool scaffold docs observability). Any other text, number, UUID or time is withheld there,
+// and stays whole on stderr.
+//
+// Add the key of an attribute that never holds personal data or a customer's
+// words: the ID of a thing ("order_id"), not of a person ("user_id").
+func safeKeys() []string {
+	return []string{}
+}
+`
+
 const tmplRootPlatformGen = `package root
 
 import (
@@ -223,6 +239,7 @@ import (
 	"{{.Imp}}/internal/platform/openapi"
 {{- end}}
 {{- if .Sentry}}
+	"{{.Imp}}/internal/platform/redact"
 	"{{.Imp}}/internal/platform/sentry"
 {{- end}}
 {{- if .TicketMods}}
@@ -293,6 +310,7 @@ func loadPlatformConfig(r *env.Reader) PlatformConfig {
 			DSN:         env.Default(r, "SENTRY_DSN", "", sentry.ParseDSN),
 			Environment: env.Default(r, "SENTRY_ENVIRONMENT", "", env.String),
 			Release:     env.Default(r, "SENTRY_RELEASE", "", env.String),
+			Policy:      redact.Policy{InRegion: env.Default(r, "SENTRY_IN_REGION", "false", env.Bool)},
 		},
 {{- end}}
 	}
@@ -317,6 +335,7 @@ func reportErrors(cfg Config, logger *slog.Logger) (*slog.Logger, func(), error)
 	if sc.Release == "" {
 		sc.Release = cfg.Build.Release()
 	}
+	sc.Policy.Keys = cfg.SafeKeys
 	r, err := sentry.New(sc, cfg.Telemetry.ServiceName, string(cfg.Process))
 	if err != nil {
 		return nil, nil, err

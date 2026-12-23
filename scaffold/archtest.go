@@ -53,6 +53,9 @@ func (p *project) syncArchtest() error {
 	if err := p.generate(filepath.Join(dir, "problems_gen_test.go"), "problems_check", tmplProblemsCheck, nil); err != nil {
 		return err
 	}
+	if err := p.generate(filepath.Join(dir, "constants_gen_test.go"), "constants_check", tmplConstantsCheck, data{Ejecting: p.ejecting}); err != nil {
+		return err
+	}
 	auth := p.auth()
 	if auth {
 		if err := p.generate(filepath.Join(dir, "routes_gen_test.go"), "routes_check", tmplRoutesCheck, nil); err != nil {
@@ -270,7 +273,7 @@ func (p *project) archtestTables(auth bool) ([]byte, error) {
 	b.WriteString("package archtest\n\nimport (\n\"github.com/rdmnl/trellis/archtest\"\n\"github.com/rdmnl/trellis/archtest/engine\"\n)\n\n")
 	b.WriteString("// generatedChecks are the scaffold's own checks, for the capabilities the\n")
 	b.WriteString("// repository has enabled.\n")
-	checks := []string{"problemCodesDeclared"}
+	checks := []string{"problemCodesDeclared", "constantNames"}
 	if p.postgres() {
 		checks = append(checks, "sqlStaysInItsRole")
 	}

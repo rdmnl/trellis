@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/lifecycle"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 // Process is what one process of the service runs, read from PROCESS. A
@@ -50,6 +51,12 @@ func (p Process) serves() bool { return p != ProcessWorker }
 // works reports whether p runs the modules' background work.
 func (p Process) works() bool { return p != ProcessAPI }
 
+// logErrors has srv log what goes wrong in it to logger, at ERROR: net/http's
+// messages hold its clients' addresses, and what a handler panicked with.
+func logErrors(srv *http.Server, logger *slog.Logger) {
+	srv.ErrorLog = slog.NewLogLogger(redact.Library(logger.Handler(), "net/http"), slog.LevelError)
+}
+
 // start serves on ln, and runs the modules' background work, as p asks,
 // until ctx is done or one of them fails; then it shuts the server down
 // gracefully.
@@ -64,8 +71,8 @@ func (svc *service) start(ctx context.Context, p Process, ln net.Listener, logge
 		ReadTimeout:       svc.timeouts.Read,
 		WriteTimeout:      svc.timeouts.Write,
 		IdleTimeout:       svc.timeouts.Idle,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
+	logErrors(srv, logger)
 	fns := []func(context.Context) error{
 		func(ctx context.Context) error { return serve(ctx, srv, ln, logger, svc.stopping, svc.unready) },
 	}

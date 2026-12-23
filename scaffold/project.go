@@ -288,13 +288,14 @@ func (p *project) goCmd(args ...string) (err error) {
 
 // data is what every template sees.
 type data struct {
-	Imp     string // the Go module path
-	M       string // the module being changed
-	From    string // the module whose event M subscribes to
-	To      string // the module M depends on
-	Ev      string // an event name
-	Go      string // the go directive's version
-	Service string // the binary's name
+	Ejecting bool   // the project is leaving the scaffold
+	Imp      string // the Go module path
+	M        string // the module being changed
+	From     string // the module whose event M subscribes to
+	To       string // the module M depends on
+	Ev       string // an event name
+	Go       string // the go directive's version
+	Service  string // the binary's name
 
 	// For generated files.
 	HTTP, Store    bool

@@ -80,6 +80,7 @@ Names: a module is lower-case letters and digits, named after what it does
 ```
 cmd/<service>/main.go                         os.Exit(root.Main()); nothing else
 internal/root/                                config, logger, telemetry, signals, HTTP server, shutdown (generated)
+internal/root/telemetry.go                    safeKeys: the attributes of yours that may leave the region (written once, yours)
 internal/root/modules_gen.go                  builds every module, dependencies first
 internal/root/process_gen.go                  PROCESS: what a process runs, all, api or worker
 internal/kernel/<name>/                       value types every module shares (add when needed)
@@ -96,6 +97,7 @@ internal/platform/httpjson/                   JSON decode/write, problem respons
 internal/platform/openapi/                    checks request bodies against the API specs' schemas (enable openapi; generated)
 internal/platform/lifecycle/                  runs the server and the modules' background work together (generated)
 internal/platform/telemetry/                  OpenTelemetry: traces, metrics, trace IDs in logs (generated)
+internal/platform/redact/                     what errors, logs, traces and metrics may carry out of the region (generated)
 internal/platform/postgres/                   the shared pool, per-module schema and role, migrations, outbox (enable postgres; generated)
 internal/platform/jobqueue/                   per-module River client: jobs and inboxes (enable postgres; generated)
 internal/modules/<m>/<m>.go                   contract: Service interface, data types, sentinel errors, the codes of its fields
@@ -1435,14 +1437,14 @@ variable it reads, as an env file.
   postgres, required: the service's login, see [Data](#data-postgresql)),
   `MIGRATE_DATABASE_URL` (with postgres, read by `cmd/migrate` only),
   `JOB_POLL_INTERVAL` (with postgres, default `1s`, see [Data](#data-postgresql)), the
-  `OTEL_*` variables (see
+  `OTEL_*` variables and `TELEMETRY_IN_REGION` (see
   [Observability](#observability-opentelemetry)) and, with auth, `AUTH_*`
   (see [Authentication](#authentication)): `AUTH_ISSUER`, `AUTH_AUDIENCE`
   and `AUTH_ALGORITHMS` required, one of `AUTH_JWKS_URL` and
   `AUTH_PUBLIC_KEY`, and `AUTH_SCOPE_CLAIM`, `AUTH_COOKIE` and
   `AUTH_TOKEN_TYPE`; with storage, `STORAGE_URL` (see
   [Files](#files-object-storage)); with sentry, `SENTRY_DSN`,
-  `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` (see
+  `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` and `SENTRY_IN_REGION` (see
   [Errors in Sentry](#errors-in-sentry)); with tenancy, `AUTH_TENANT_CLAIM`,
   and `TICKET_KEYS` once a module seals tickets (see [Tenancy](#tenancy)).
 - **Reserved names,** which no module setting may read, even when their
@@ -1731,7 +1733,8 @@ nothing.
   processor sees the value; the route still gets the query as sent. The
   span of a call made with `telemetry.HTTPClient` or `publichttp.Client` has
   its query redacted the same way; the error of a call that fails still
-  holds its whole URL, so send an API's key in a header when it takes one. A
+  holds its whole URL, in the service's own log, so send an API's key in a
+  header when it takes one. A
   route that must take a token in the query (a browser's `<video src>`
   sends no header) calls the parameter `token`.
 - **A request begins a trace of its own,** linked to the one its
@@ -1766,8 +1769,8 @@ nothing.
   it), and its trace and span as the record's own, so a log backend links
   it to its trace. The SDK's own warnings (an export that failed) are
   written but not exported. The exporter reads the same variables
-  (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` to send logs elsewhere). Log nothing a
-  log backend may not keep: what a record says is exported as it is.
+  (`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` to send logs elsewhere). What a record
+  exported may say is below ([What leaves the region](#what-leaves-the-region)).
 - **The process:** every log record has `process=all|api|worker`, and the
   telemetry resource has `app.process`, so an api span and a worker span of
   the same service are told apart. (`service.*` and `process.*` belong to
@@ -1790,6 +1793,64 @@ nothing.
   stores them: Grafana Alloy or an OpenTelemetry Collector in front of
   Prometheus, Prometheus 3 itself (`--web.enable-otlp-receiver`), or Grafana
   Cloud's OTLP endpoint. No code imports a Prometheus client library.
+
+### What leaves the region
+
+The service takes the collector, and Sentry, to be outside the region its
+data stays in, unless told otherwise, so what it sends them carries no
+customer content and no personal data. It is an allow-list: what is not known
+to be safe is withheld. Lines on stderr are not touched, and are the only
+place with the whole error: **keep them in the region**, and find one by the
+`trace_id` or `request_id` an event or a span has.
+
+- **An error** is sent as the Go types of its chain, never its text, each
+  with the facts known to be safe: a refusal's code and HTTP status, an
+  SQLSTATE, `context canceled` and `context deadline exceeded`, `EOF`,
+  `timeout`, and the text of an error of Go's runtime or the operating
+  system (`connection refused`):
+  `*fmt.wrapError > *pgconn.PgError (SQLSTATE 23505)`. An error of an
+  adapter's own says more with a method `HTTPStatus() int`,
+  `ProblemCode() problem.Code` or `ProblemReason() problem.Reason`. On a
+  span, it is `exception.chain`; the span's status has no description.
+- **An attribute** of a log record, a span or a span's event is sent when it
+  is a boolean, a duration, a `problem.Code` or a `problem.Reason`, or when
+  its key is on the list; else its value becomes `[text]`, `[number]`,
+  `[uuid]` or `[time]`. A struct, a map, a slice, a `[]byte` and a
+  `fmt.Stringer` never are, under any key. A metric drops the attributes
+  withheld.
+- **The list:** `method`, `route`, `pattern`, `status`, `request_id`,
+  `module`, `job`, `kind`, `event`, `attempt`, `max_attempts`, `process`,
+  `code`, `reason`, `check`, `outcome`, `state`, `stack`, `panic_type`,
+  `version`, `commit`, and OpenTelemetry's names for the same, for the
+  database, for messaging, and for a model's name, operation and tokens
+  (`gen_ai.*`). `code`, `reason`, `kind`, `event`, `module`, `job` and
+  `check` send only a short identifier: a letter, then letters, digits, `_`,
+  `-` and `.`, 64 at most. `request_id` sends only a UUID or a trace ID, as a
+  client may choose it.
+- **Your own keys** go in `safeKeys`, in `internal/root/telemetry.go`: those
+  of attributes that never hold personal data or a customer's words. The ID
+  of a thing (`order_id`) is one; the ID of a person (`user_id`) is not.
+- **Removed, and refused in `safeKeys`:** a request's path, query and URL,
+  its client's address and user agent, and what a model was told and said
+  (`gen_ai.input.messages`, `gen_ai.output.messages`, its instructions, its
+  tools' arguments and results), even when the service sets them. The host
+  is sent for the calls the service makes, not for the requests it serves,
+  whose client chose it.
+- **A log message, a span's name and a span event's are sent as they are,**
+  so they are constants (archtest's generated `constantNames`): what varies
+  is an attribute. The messages of libraries (`net/http`'s server, River,
+  whatever writes through the `log` package) become `net/http log`,
+  `river log` and `library log`.
+- **`TELEMETRY_IN_REGION=true`** says the collector is in the region, every
+  one of them when signals go to several; `SENTRY_IN_REGION=true`, that the
+  Sentry server is. Texts are then sent whole but for credentials, emails
+  and the paths and queries of URLs: `Get "https://api.example.com/[redacted]":
+  EOF`. A path is never sent, the service's own neither: nothing tells a
+  token in it from an ID, and the route says which request it was. The path
+  of a file is taken for one.
+
+The list trusts its keys: a name logged under `reason` is sent when it is one
+word. Log what a person wrote under a key that is not on it.
 
 ## Errors and logging
 
@@ -1954,42 +2015,25 @@ a boundary, and log each error once, where it is handled.
 
 With `enable sentry`, every record logged at ERROR or above is also sent to
 Sentry when `SENTRY_DSN` is set (unset, nothing is sent, as in local
-development and tests). Each event has the record's message; the first
-error among its attributes, with its chain and the stack it was logged
-from; every attribute (in its `log` context); the trace and span of the
-context it was logged with, so it links to its trace; and the tags
-`service` and `process`. `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` name
-where it runs and the build (by default, the binary's version: see
+development and tests). Each event has the record's message; the types and
+safe facts of the first error among its attributes, with its chain and the
+stack it was logged from; its attributes (in its `log` context); the trace
+and span of the context it was logged with, so it links to its trace; and
+the tags `service` and `process`. `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE`
+name where it runs and the build (by default, the binary's version: see
 [Observability](#observability-opentelemetry)).
 A bad DSN stops the service at start, with every other configuration
 problem; events not sent yet are sent before the process exits.
 
-Sentry is outside the region the service's data stays in, so an event
-carries no customer content or personal data. Before it is sent, its
-message, the text of every error in the exception's chain and every text in
-its `log` context are scrubbed, always; the record the service logs itself
-is not:
+What an event may carry is what may leave the region ([What leaves the
+region](#what-leaves-the-region)): no error's text, and no attribute whose
+key is not known to be safe. The whole error is in the service's own log,
+under the event's `trace_id` or `request_id`. `SENTRY_IN_REGION=true`, for a
+Sentry server in the region, sends the texts, scrubbed.
 
-- **A URL** (any `scheme://`, quoted or not) keeps its scheme, host and
-  port, so the event still says which service failed; its user info is
-  dropped, and a path, query or fragment becomes `/[redacted]`:
-  `Get "https://zoom.us/[redacted]": EOF`.
-- **A request's path** (the attribute `path`, of any record) becomes
-  `/[redacted]`: it may hold an email or a token. The `route` beside it
-  (`/orders/{id}`) says which request failed.
-- **An email address** becomes `[email]`.
-- **A token**: what follows `Bearer`, and a JWT (base64url parts joined by
-  dots, the first starting `ey`), become `[token]`. Hosts and other dotted
-  names stay as they are.
-
-Keys, tags, levels, the trace, numbers, booleans, durations and times are
-sent as they are, and so are a `request_id` and IDs, which none of the
-above matches. A string is scrubbed, and so is each element of a `[]string`.
-Any other value is sent as scrubbed text: an error its `Error()`, a
-`fmt.Stringer` (a `*url.URL`) its `String()`, a `[]byte` its bytes, a
-struct, map or other slice as `%+v` writes it. So keep content out of what
-you log at ERROR all the same: free text, such as a transcript or a name,
-matches none of the above and is sent.
+Events are one issue when they have the same message, the same route, job or
+event, and the same types and facts of errors: two customers' failures alike
+are one, and two jobs' are two.
 
 So reporting an error is logging it, once, where it is handled, as above:
 a failed request (`httpjson.ServerError`), an event handler failing on the

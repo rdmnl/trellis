@@ -385,6 +385,12 @@ type bodyError struct {
 
 func (e *bodyError) Error() string { return "decode request body: " + e.detail }
 
+// HTTPStatus and ProblemCode are what an error report may say of the
+// refusal, without its text (redact.Explain).
+func (e *bodyError) HTTPStatus() int { return e.status }
+
+func (e *bodyError) ProblemCode() problem.Code { return e.code }
+
 // Is makes a body over its route's limit ErrBodyTooLarge.
 func (e *bodyError) Is(target error) bool {
 	return target == ErrBodyTooLarge && e.code == problem.CodeBodyTooLarge
@@ -876,8 +882,14 @@ func answerPanic(w *sentWriter, r *http.Request, id string, logger *slog.Logger)
 	if err, ok := p.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 		panic(p)
 	}
+	failure, ok := p.(error)
+	if ok {
+		failure = fmt.Errorf("panic: %w", failure)
+	} else {
+		failure = fmt.Errorf("panic: %v", p)
+	}
 	logger.ErrorContext(r.Context(), "request panicked", "method", r.Method, "route", Route(r), PathAttr, r.URL.Path,
-		"request_id", id, "error", fmt.Errorf("panic: %v", p), "stack", string(debug.Stack()))
+		"request_id", id, "error", failure, "panic_type", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
 	if w.sent {
 		panic(http.ErrAbortHandler) // half an answer is no answer: the client sees it cut off
 	}

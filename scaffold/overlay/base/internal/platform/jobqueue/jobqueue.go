@@ -43,6 +43,7 @@ import (
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/kernel/delivery"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/kernel/jobstats"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/postgres"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 // MaxWorkers is how many of a module's jobs run at once, per instance.
@@ -448,19 +449,15 @@ func (q *Queue) Run(ctx context.Context) error {
 // the job only: an attempt River retries at WARN, the last one, after which
 // River discards the job, at ERROR. Each is logged with the trace the job
 // was queued in. A snooze (retry.After), a cancel or a stop is no failure
-// and never reaches it; a panic River logs at ERROR itself.
+// and never reaches HandleError; every panic is logged at ERROR.
 type failures struct {
 	logger *slog.Logger
 	module string
 }
 
 func (f failures) HandleError(ctx context.Context, job *rivertype.JobRow, err error) *river.ErrorHandlerResult {
-	var meta metadata
-	if json.Unmarshal(job.Metadata, &meta) == nil {
-		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(meta.Trace))
-	}
-	attrs := []any{"module", f.module, "job", job.Kind, "job_id", job.ID,
-		"attempt", job.Attempt, "max_attempts", job.MaxAttempts, "error", err}
+	ctx, attrs := f.about(ctx, job)
+	attrs = append(attrs, "error", err)
 	if job.Attempt >= job.MaxAttempts {
 		f.logger.ErrorContext(ctx, "job failed for good: River discarded it", attrs...)
 	} else {
@@ -469,19 +466,51 @@ func (f failures) HandleError(ctx context.Context, job *rivertype.JobRow, err er
 	return nil
 }
 
-func (failures) HandlePanic(context.Context, *rivertype.JobRow, any, string) *river.ErrorHandlerResult {
+func (f failures) HandlePanic(ctx context.Context, job *rivertype.JobRow, p any, trace string) *river.ErrorHandlerResult {
+	ctx, attrs := f.about(ctx, job)
+	err, ok := p.(error)
+	if ok {
+		err = fmt.Errorf("panic: %w", err)
+	} else {
+		err = fmt.Errorf("panic: %v", p)
+	}
+	f.logger.ErrorContext(ctx, "job panicked", append(attrs, "error", err, "panic_type", fmt.Sprintf("%T", p), "stack", trace)...)
 	return nil
 }
 
-// quiet keeps River's warnings and errors, not its routine reports.
+// about returns ctx in the trace job was queued in, and the attributes that
+// say which job a record is about.
+func (f failures) about(ctx context.Context, job *rivertype.JobRow) (context.Context, []any) {
+	var meta metadata
+	if json.Unmarshal(job.Metadata, &meta) == nil {
+		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(meta.Trace))
+	}
+	return ctx, []any{"module", f.module, "job", job.Kind, "job_id", job.ID,
+		"attempt", job.Attempt, "max_attempts", job.MaxAttempts}
+}
+
+// quiet keeps River's warnings and errors, not its routine reports, nor its
+// report of a job's panic, which HandlePanic logs with its stack.
 func quiet(l *slog.Logger) *slog.Logger {
-	return slog.New(warnings{l.Handler()})
+	return slog.New(warnings{redact.Library(l.Handler(), "river")})
 }
 
 type warnings struct{ slog.Handler }
 
 func (h warnings) Enabled(ctx context.Context, level slog.Level) bool {
 	return level >= slog.LevelWarn && h.Handler.Enabled(ctx, level)
+}
+
+func (h warnings) Handle(ctx context.Context, r slog.Record) error {
+	panicked := false
+	r.Attrs(func(a slog.Attr) bool {
+		panicked = a.Key == "panic_val"
+		return !panicked
+	})
+	if panicked {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
 }
 
 func (h warnings) WithAttrs(attrs []slog.Attr) slog.Handler {

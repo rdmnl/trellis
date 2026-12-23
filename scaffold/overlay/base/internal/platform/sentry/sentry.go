@@ -1,8 +1,8 @@
 // Package sentry reports the service's errors to Sentry (scaffold enable
 // sentry): every record logged at ERROR or above is also sent as a Sentry
-// event, with the error it carries, its attributes and its trace, scrubbed
-// of URLs' paths and queries, emails and tokens (see scrub). Modules never
-// call it: they return errors, and what fails is logged once, by the
+// event, with the types and safe facts of the error it carries, its
+// attributes and its trace, as platform/redact lets them leave the region.
+// Modules never call it: they return errors, and what fails is logged once, by the
 // platform or the root, at ERROR.
 //
 // Only this package imports the Sentry SDK, and it keeps no process-wide
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/httpjson"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 // Config says where the service reports its errors, read by the root.
@@ -35,6 +37,9 @@ type Config struct {
 	// Release names the build (SENTRY_RELEASE, or the binary's version);
 	// empty, the SDK takes the VCS revision Go stamped into the binary.
 	Release string
+	// Policy is what an event may carry: only what is known to be safe,
+	// unless SENTRY_IN_REGION says the tracker is in the service's region.
+	Policy redact.Policy
 }
 
 // ParseDSN is the env parser of SENTRY_DSN: empty, or a DSN the SDK
@@ -61,6 +66,7 @@ const (
 type Reporter struct {
 	client *sentrygo.Client
 	tags   map[string]string
+	policy redact.Policy
 }
 
 // New returns the Reporter of cfg, for the service named service whose
@@ -69,10 +75,10 @@ func New(cfg Config, service, process string) (*Reporter, error) {
 	if cfg.DSN == "" {
 		return nil, nil
 	}
-	return newReporter(sentrygo.ClientOptions{Dsn: cfg.DSN, Environment: cfg.Environment, Release: cfg.Release}, service, process)
+	return newReporter(sentrygo.ClientOptions{Dsn: cfg.DSN, Environment: cfg.Environment, Release: cfg.Release}, cfg.Policy, service, process)
 }
 
-func newReporter(opts sentrygo.ClientOptions, service, process string) (*Reporter, error) {
+func newReporter(opts sentrygo.ClientOptions, policy redact.Policy, service, process string) (*Reporter, error) {
 	opts.AttachStacktrace = true
 	client, err := sentrygo.NewClient(opts)
 	if err != nil {
@@ -82,7 +88,7 @@ func newReporter(opts sentrygo.ClientOptions, service, process string) (*Reporte
 	if process != "" {
 		tags[ProcessTag] = process
 	}
-	return &Reporter{client: client, tags: tags}, nil
+	return &Reporter{client: client, tags: tags, policy: policy}, nil
 }
 
 // Close sends the events not sent yet, waiting at most timeout, and stops
@@ -152,39 +158,38 @@ func qualify(groups string, attrs []slog.Attr) []slog.Attr {
 // report sends rec as an event: the first error among its attributes as the
 // exception, with the stack it was logged from; every attribute in its log
 // context, with the request_id of ctx; the trace and span of ctx as its trace
-// context. Its message, exceptions and log context are scrubbed first.
+// context. Each is sent as the Reporter's policy lets it.
 func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog.Attr, groups string) {
+	message, beside := r.policy.Message(ctx, rec.Message)
 	attrs := slices.Clip(withAttrs) // the logger's, which other records share
 	rec.Attrs(func(a slog.Attr) bool {
 		attrs = append(attrs, slog.Attr{Key: groups + a.Key, Value: a.Value})
 		return true
 	})
+	if id := httpjson.RequestIDOf(ctx); id != "" && !slices.ContainsFunc(attrs, func(a slog.Attr) bool { return a.Key == "request_id" }) {
+		attrs = append(attrs, slog.String("request_id", id))
+	}
 	extra := sentrygo.Context{}
 	var cause error
-	for _, a := range attrs {
+	for _, a := range append(attrs, beside...) {
 		flatten(a.Key, a.Value, func(key string, v slog.Value) {
 			if err, ok := v.Any().(error); ok && v.Kind() == slog.KindAny && cause == nil {
 				cause = err
 			}
-			extra[key] = logValue(v)
-			if key == httpjson.PathAttr || strings.HasSuffix(key, "."+httpjson.PathAttr) {
-				extra[key] = redactedPath
+			if sent, ok := r.policy.Log(key, v); ok {
+				extra[key] = sent
 			}
 		})
 	}
-	if id := httpjson.RequestIDOf(ctx); id != "" && extra["request_id"] == nil {
-		extra["request_id"] = id
-	}
 	var event *sentrygo.Event
-	if cause != nil {
-		if event = r.exception(cause); event == nil {
-			event = r.exception(errors.New(fmt.Sprint(cause)))
-		}
-		event.Message = rec.Message
+	fault := redact.Explain(cause)
+	if fault != nil {
+		event = r.exception(fault)
+		event.Message = message
 	} else {
-		event = r.client.EventFromMessage(rec.Message, sentrygo.LevelError)
+		event = r.client.EventFromMessage(message, sentrygo.LevelError)
 	}
-	scrubEvent(event)
+	event.Fingerprint = fingerprint(message, extra, fault)
 	event.Logger = "slog"
 	if !rec.Time.IsZero() {
 		event.Timestamp = rec.Time
@@ -201,23 +206,106 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, withAttrs []slog
 	r.client.CaptureEvent(event, nil, nil)
 }
 
-// exception is the event of err and its chain; nil when a method of an error
-// in it panics, as one called on a nil pointer may: logging an error never
-// takes down what logged it.
-func (r *Reporter) exception(err error) (event *sentrygo.Event) {
-	defer func() {
-		if recover() != nil {
-			event = nil
+// fingerprint is what Sentry groups events by: the message, what failed (the
+// route, the job or the event) and the errors' types and facts. Their texts
+// are not sent, and the stack is that of the code that logged the error, one
+// for many failures.
+func fingerprint(message string, extra sentrygo.Context, fault *redact.Fault) []string {
+	print := []string{message}
+	for _, name := range []string{"route", "job", "kind", "event"} {
+		for _, key := range slices.Sorted(maps.Keys(extra)) {
+			if text, ok := extra[key].(string); ok && (key == name || strings.HasSuffix(key, "."+name)) {
+				print = append(print, name+" "+text)
+				break
+			}
 		}
-	}()
-	event = r.client.EventFromException(err, sentrygo.LevelError)
-	// This function's own frame would only change how Sentry groups events.
-	for _, ex := range event.Exception {
+	}
+	if kind, ok := extra["panic_type"].(string); ok {
+		print = append(print, "panic "+kind)
+	}
+	if fault != nil {
+		for _, f := range fault.All() {
+			print = append(print, f.Type)
+			print = append(print, f.Facts...)
+		}
+	}
+	return print
+}
+
+// told is an error as an event tells it, in place of the error itself: the
+// SDK makes an exception of each error of a chain, with its Error() for a
+// value.
+type told struct {
+	fault  *redact.Fault
+	value  string
+	causes []error
+}
+
+func (t *told) Error() string { return t.value }
+
+// toldOne wraps one error, toldMany several: the SDK shows the two apart.
+type (
+	toldOne  struct{ *told }
+	toldMany struct{ *told }
+)
+
+func (t toldOne) Unwrap() error {
+	if len(t.causes) == 0 {
+		return nil
+	}
+	return t.causes[0]
+}
+
+func (t toldMany) Unwrap() []error { return t.causes }
+
+// tell returns f and its causes as errors, adding each to all, in the order
+// the SDK goes through them.
+func (r *Reporter) tell(f *redact.Fault, all *[]*told) error {
+	t := &told{fault: f, value: f.Value()}
+	if r.policy.InRegion {
+		t.value = r.policy.Error(f.Err)
+	}
+	*all = append(*all, t)
+	for _, c := range f.Causes {
+		t.causes = append(t.causes, r.tell(c, all))
+	}
+	if f.Joined {
+		return &toldMany{t}
+	}
+	return &toldOne{t}
+}
+
+// exception is the event of an error and its chain.
+func (r *Reporter) exception(f *redact.Fault) *sentrygo.Event {
+	var all []*told
+	event := r.client.EventFromException(r.tell(f, &all), sentrygo.LevelError)
+	slices.Reverse(all) // the SDK's order: the outermost error last
+	for i := range event.Exception {
+		ex := &event.Exception[i]
+		if i < len(all) {
+			ex.Type = all[i].fault.Type
+			if st := stackOf(all[i].fault.Err); st != nil {
+				ex.Stacktrace = st
+			}
+		}
+		// This function's own frame would only change how Sentry groups events.
 		if st := ex.Stacktrace; st != nil {
 			st.Frames = slices.DeleteFunc(st.Frames, func(f sentrygo.Frame) bool { return f.Function == "(*Reporter).exception" })
 		}
 	}
 	return event
+}
+
+// stackOf is the stack err carries, if any; none when its method panics, as
+// one called on a nil pointer may: logging an error never takes down what
+// logged it.
+func stackOf(err error) (st *sentrygo.Stacktrace) {
+	defer func() {
+		if recover() != nil {
+			st = nil
+		}
+	}()
+	return sentrygo.ExtractStacktrace(err)
 }
 
 // flatten calls f with every leaf of v, under key, groups' keys joined with

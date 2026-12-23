@@ -34,6 +34,7 @@ import (
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/exitcode"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/httpjson"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/readiness"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/sse"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/telemetry"
 )
@@ -70,6 +71,10 @@ type Config struct {
 	// OTEL_EXPORTER_OTLP_ENDPOINT is set and OTEL_SDK_DISABLED is not true;
 	// OTEL_SERVICE_NAME names the service, by default after its binary.
 	Telemetry telemetry.Config
+	// SafeKeys are the attributes that may be sent to an error tracker or a
+	// collector outside the region (redact.Policy): the scaffold's, and the
+	// service's own (safeKeys, in telemetry.go).
+	SafeKeys redact.Keys
 	// ProblemTypes is the address the service's problem types are
 	// documented under (PROBLEM_TYPES_URL): a problem's type is it followed
 	// by the problem's code. Empty, every problem's type is about:blank.
@@ -193,6 +198,9 @@ func readOwnConfig(r *env.Reader) Config {
 	}
 	endpoint := env.Default(r, "OTEL_EXPORTER_OTLP_ENDPOINT", "", env.String)
 	disabled := env.Default(r, "OTEL_SDK_DISABLED", "false", env.String)
+	inRegion := env.Default(r, "TELEMETRY_IN_REGION", "false", env.Bool)
+	keys, err := redact.NewKeys(safeKeys()...)
+	r.Add(err)
 	return Config{
 		Build:     build,
 		Standins:  standins,
@@ -205,7 +213,9 @@ func readOwnConfig(r *env.Reader) Config {
 			ServiceName:    env.Default(r, "OTEL_SERVICE_NAME", filepath.Base(os.Args[0]), env.String),
 			ServiceVersion: build.Release(),
 			Process:        string(process),
+			Policy:         redact.Policy{Keys: keys, InRegion: inRegion},
 		},
+		SafeKeys:       keys,
 		ProblemTypes:   env.Default(r, "PROBLEM_TYPES_URL", "", httpjson.ParseTypesURL),
 		TrustedProxies: env.Default(r, "HTTP_TRUSTED_PROXIES", "", httpjson.ParseTrustedProxies),
 		TrustedTraces:  env.Default(r, "HTTP_TRUSTED_TRACES", "", httpjson.ParseTrustedProxies),
@@ -440,7 +450,7 @@ func mainWith(getenv func(string) string, args []string, stdout, stderr io.Write
 	format, level := logOptionsOf(getenv)
 	command := len(args) > 0
 	if command {
-		if code, done := help(args, newLogger(stderr, format, level, ""), stdout, stderr); done {
+		if code, done := help(args, newLogger(stderr, format, level, "", redact.Policy{}), stdout, stderr); done {
 			return code
 		}
 	}
@@ -449,12 +459,12 @@ func mainWith(getenv func(string) string, args []string, stdout, stderr io.Write
 		module = args[0]
 	}
 	cfg, err := loadConfig(getenv, module)
-	logger := newLogger(stderr, format, level, cfg.Process)
+	logger := newLogger(stderr, format, level, cfg.Process, cfg.Telemetry.Policy)
 	stopped := "stopped"
 	if command {
 		// A command is not one of the service's processes: its records name
 		// the command instead.
-		logger = newLogger(stderr, format, level, "").With("command", args[0]+" "+args[1])
+		logger = newLogger(stderr, format, level, "", cfg.Telemetry.Policy).With("command", args[0]+" "+args[1])
 		stopped = "command failed"
 	}
 	if err != nil {
@@ -638,7 +648,8 @@ func durationString(_ []string, a slog.Attr) slog.Attr {
 // writes through the log package, or slog's package-level functions, is a
 // record of the service's format too, not a line of plain text.
 func useAsDefault(logger *slog.Logger) {
-	slog.SetDefault(logger)
+	// Those messages are not the service's own (redact.Library).
+	slog.SetDefault(slog.New(redact.Library(logger.Handler(), "library")))
 }
 
 // LogFormat is how the service writes its log records (LOG_FORMAT).
@@ -690,13 +701,14 @@ func logOptionsOf(getenv func(string) string) (LogFormat, slog.Level) {
 // newLogger returns the process-wide logger, writing to w in format f the
 // records at level or above: every record names the process (when its
 // configuration could be read), and every record logged with the context of
-// a traced request carries its trace and span IDs, and the request's.
-func newLogger(w io.Writer, f LogFormat, level slog.Level, p Process) *slog.Logger {
+// a traced request carries its trace and span IDs, and the request's. What is
+// exported of them, policy says.
+func newLogger(w io.Writer, f LogFormat, level slog.Level, p Process, policy redact.Policy) *slog.Logger {
 	var h slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: durationString})
 	if f == LogText {
 		h = slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
 	}
-	logger := slog.New(telemetry.LogHandler(h))
+	logger := slog.New(telemetry.LogHandler(h, policy))
 	if p != "" {
 		logger = logger.With("process", string(p))
 	}

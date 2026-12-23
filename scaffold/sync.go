@@ -1596,6 +1596,13 @@ func (p *project) syncRoot(d data, mods, withStore []string, c capabilities) err
 	if err := p.generate(root("modules_gen.go"), "root", tmplRootGen, d); err != nil {
 		return err
 	}
+	if declared, err := declaresFunc(p.file("internal", "root"), "safeKeys"); err != nil {
+		return err
+	} else if !declared {
+		if err := p.create(root("telemetry.go"), "root_telemetry", tmplRootTelemetry, nil); err != nil {
+			return err
+		}
+	}
 	if err := p.generate(root("platform_gen.go"), "root_platform", tmplRootPlatformGen, d); err != nil {
 		return err
 	}

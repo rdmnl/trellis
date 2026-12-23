@@ -125,6 +125,7 @@ func platformVars(pg, auth, objStore, errReports bool, tenant string, tickets bo
 		{Var: "OTEL_EXPORTER_OTLP_ENDPOINT", Type: "string", Default: "", HasDefault: true, Doc: "The OTLP/HTTP collector to export traces and metrics to; unset, nothing is exported."},
 		{Var: "OTEL_SDK_DISABLED", Type: "bool", Default: "false", HasDefault: true, Doc: "true turns exporting off, even with an endpoint."},
 		{Var: "OTEL_SERVICE_NAME", Type: "string", HasDefault: true, Doc: "The service's name in traces and metrics; by default, the binary's name."},
+		{Var: "TELEMETRY_IN_REGION", Type: "bool", Default: "false", HasDefault: true, Doc: "true says the OTLP collector is in the region the service's data stays in: traces, logs and metrics then carry their texts, scrubbed of credentials, emails and URLs' paths and queries. Otherwise they carry only what is known to be safe."},
 		{Var: "HTTP_TRUSTED_PROXIES", Type: "[]string", Default: "", HasDefault: true, Doc: "The proxies in front of the service (load balancers), comma-separated, each an address or a network (10.0.0.0/8): httpjson.ClientAddr believes the X-Forwarded-For they send. Unset, a client's address is its connection's."},
 		{Var: "HTTP_READ_TIMEOUT", Type: "time.Duration", Default: "30s", HasDefault: true, Doc: "How long a client has to send its whole request. A body a route reads with httpjson.BodyReader may take longer, as long as it keeps coming, for an hour at most. 0: no limit."},
 		{Var: "HTTP_WRITE_TIMEOUT", Type: "time.Duration", Default: "2m", HasDefault: true, Doc: "How long a request may take from its arrival to the end of its answer, which is cut off then. After a body a route reads with httpjson.BodyReader, it counts from the body's end. Event streams (sse.Serve) set their own. 0: no limit."},
@@ -168,9 +169,10 @@ var ticketKeysVar = settingInfo{Var: "TICKET_KEYS", Type: "string", Secret: true
 
 // sentryVars are the variables of the sentry capability.
 var sentryVars = []settingInfo{
-	{Var: "SENTRY_DSN", Type: "string", Secret: true, Default: "", HasDefault: true, Doc: "The Sentry project's DSN: every record logged at ERROR is reported to it, with its error, attributes and trace. Unset, nothing is reported."},
+	{Var: "SENTRY_DSN", Type: "string", Secret: true, Default: "", HasDefault: true, Doc: "The Sentry project's DSN: every record logged at ERROR is reported to it, with its error's types, its safe attributes and its trace. Unset, nothing is reported."},
 	{Var: "SENTRY_ENVIRONMENT", Type: "string", Default: "", HasDefault: true, Doc: "Where the service runs, as Sentry shows it: production, staging."},
 	{Var: "SENTRY_RELEASE", Type: "string", Default: "", HasDefault: true, Doc: "The build, as Sentry shows it; by default, the binary's version (-version)."},
+	{Var: "SENTRY_IN_REGION", Type: "bool", Default: "false", HasDefault: true, Doc: "true says the Sentry server is in the region the service's data stays in: events then carry their texts, scrubbed of credentials, emails and URLs' paths and queries. Otherwise they carry only what is known to be safe."},
 }
 
 // reservedVar reports whether name is a variable the platform reads, or
@@ -178,7 +180,7 @@ var sentryVars = []settingInfo{
 func reservedVar(name string) bool {
 	switch {
 	case name == "HTTP_ADDR", name == "HTTP_TRUSTED_PROXIES", name == "HTTP_READ_TIMEOUT", name == "HTTP_WRITE_TIMEOUT", name == "HTTP_IDLE_TIMEOUT", name == "HTTP_TRUSTED_TRACES", name == "SHUTDOWN_DELAY", name == "SHUTDOWN_TIMEOUT",
-		name == "DATABASE_STATEMENT_TIMEOUT", name == "DATABASE_BACKGROUND_STATEMENT_TIMEOUT", name == "DATABASE_IDLE_TRANSACTION_TIMEOUT", name == "PROCESS", name == "STANDINS", name == "LOG_FORMAT", name == "LOG_LEVEL", name == "PROBLEM_TYPES_URL", name == "DATABASE_URL", name == "MIGRATE_DATABASE_URL", name == "TEST_DATABASE_URL",
+		name == "DATABASE_STATEMENT_TIMEOUT", name == "DATABASE_BACKGROUND_STATEMENT_TIMEOUT", name == "DATABASE_IDLE_TRANSACTION_TIMEOUT", name == "PROCESS", name == "STANDINS", name == "LOG_FORMAT", name == "LOG_LEVEL", name == "PROBLEM_TYPES_URL", name == "TELEMETRY_IN_REGION", name == "DATABASE_URL", name == "MIGRATE_DATABASE_URL", name == "TEST_DATABASE_URL",
 		name == "JOB_POLL_INTERVAL", name == "POSTGRESTEST_SKIP", name == "STORAGE_URL", name == "TEST_STORAGE_URL", name == "STORAGETEST_SKIP", name == "TICKET_KEYS":
 		return true
 	case strings.HasPrefix(name, "OTEL_"), strings.HasPrefix(name, "SENTRY_"):
