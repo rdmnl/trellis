@@ -620,6 +620,7 @@ import (
 
 	"{{.Imp}}/internal/platform/env"
 	"{{.Imp}}/internal/platform/postgres"
+	"{{.Imp}}/internal/platform/redact"
 {{- range .Order}}{{if index $.StoreMods .}}
 	{{.}}assembly "{{$.Imp}}/internal/modules/{{.}}/assembly"
 {{- end}}{{end}}
@@ -629,7 +630,7 @@ import (
 // code: it is what cmd/migrate runs.
 func Migrate() int {
 	format, level := logOptionsOf(os.Getenv)
-	logger := newLogger(os.Stderr, format, level, "") // cmd/migrate is neither an api nor a worker process
+	logger := newLogger(os.Stderr, format, level, "", redact.Policy{}) // cmd/migrate is neither an api nor a worker process
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

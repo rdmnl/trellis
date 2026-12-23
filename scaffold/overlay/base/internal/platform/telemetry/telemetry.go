@@ -38,6 +38,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/httpjson"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 // Config says whether and as what the service exports telemetry.
@@ -54,6 +55,10 @@ type Config struct {
 	// semantic conventions own service.* and process.* (the OS process), so
 	// the attribute is in a namespace of the application's own.
 	Process string
+	// Policy is what the spans and metrics exported may carry: only what is
+	// known to be safe, unless TELEMETRY_IN_REGION says the collector is in
+	// the service's region. LogHandler takes it for the log records.
+	Policy redact.Policy
 }
 
 // ProcessKey is the resource attribute naming what a process of the service
@@ -115,10 +120,10 @@ func Setup(ctx context.Context, cfg Config, logger *slog.Logger) (shutdown func(
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: log exporter: %w", err)
 	}
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces), sdktrace.WithResource(res))
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics)), sdkmetric.WithResource(res))
-	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(logs)), sdklog.WithResource(res))
-	otel.SetTracerProvider(tp)
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(safeSpans{SpanExporter: traces, policy: cfg.Policy}), sdktrace.WithResource(res))
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics)), sdkmetric.WithResource(res), sdkmetric.WithView(safeMetrics(cfg.Policy)))
+	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(otherLogs{cfg.Policy}), sdklog.WithProcessor(sdklog.NewBatchProcessor(logs)), sdklog.WithResource(res))
+	otel.SetTracerProvider(explaining{next: tp})
 	otel.SetMeterProvider(mp)
 	otel.SetLoggerProvider(lp)
 	return func(ctx context.Context) error {
@@ -171,11 +176,12 @@ func HTTPHandlerJoining(h http.Handler, joins func(r *http.Request) bool) http.H
 			httpjson.CarryBack(r, served)
 			if panicked {
 				span.SetStatus(codes.Error, "the handler panicked")
+				span.SetAttributes(panickedKey.Bool(true))
 			}
 			if r.Pattern != "" {
 				// otelhttp names the span so too, but after a panic.
 				route := httpjson.Route(r)
-				span.SetName(r.Method + " " + route)
+				span.SetName(redact.Method(r.Method) + " " + route)
 				span.SetAttributes(semconv.HTTPRoute(route))
 			}
 		}()
@@ -222,7 +228,7 @@ func redactQuery(raw string) string {
 	redacted := false
 	for i, p := range params {
 		key, _, ok := strings.Cut(p, "=")
-		if ok && credential(key) {
+		if ok && redact.Credential(key) {
 			params[i] = key + "=REDACTED"
 			redacted = true
 		}
@@ -231,20 +237,6 @@ func redactQuery(raw string) string {
 		return raw
 	}
 	return strings.Join(params, "&")
-}
-
-// credential reports whether key, as sent (it may be escaped), names a
-// credential parameter: one whose value the HTTP spans never record.
-func credential(key string) bool {
-	if k, err := url.QueryUnescape(key); err == nil {
-		key = k
-	}
-	switch strings.ReplaceAll(strings.ToLower(key), "-", "_") {
-	case "token", "access_token", "refresh_token", "id_token", "code",
-		"key", "api_key", "apikey", "client_secret", "secret", "password", "signature":
-		return true
-	}
-	return false
 }
 
 // Inject writes ctx's trace context into a message's headers, carrier, as
@@ -349,11 +341,12 @@ func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { retur
 //
 // Each record h writes is also exported over OTLP once Setup has turned
 // exporting on (before, or without, it costs a check): the same message,
-// level and attributes, a time.Duration written as people read it ("11s")
-// as in the service's own format. Its trace and span are the record's own
-// fields there, which link it to its trace, not attributes.
-func LogHandler(h slog.Handler) slog.Handler {
-	return logHandler{Handler: h, export: otelslog.NewHandler(logScope, otelslog.WithLoggerProvider(currentProvider{}))}
+// level and attributes, as policy lets them leave the service, a
+// time.Duration written as people read it ("11s") as in the service's own
+// format. Its trace and span are the record's own fields there, which link
+// it to its trace, not attributes. What h writes is complete.
+func LogHandler(h slog.Handler, policy redact.Policy) slog.Handler {
+	return logHandler{Handler: h, policy: policy, export: otelslog.NewHandler(logScope, otelslog.WithLoggerProvider(currentProvider{}))}
 }
 
 // logScope names the service's log records' instrumentation scope.
@@ -401,7 +394,9 @@ func (c *currentLogger) Enabled(ctx context.Context, p log.EnabledParameters) bo
 type logHandler struct {
 	slog.Handler
 	export slog.Handler // the same records, over OTLP
-	named  bool         // the logger has a request_id of its own
+	policy redact.Policy
+	groups string // the open groups, "a.b."
+	named  bool   // the logger has a request_id of its own
 }
 
 func (l logHandler) Handle(ctx context.Context, r slog.Record) error {
@@ -417,11 +412,15 @@ func (l logHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 	var exportErr error // none in practice: the SDK reports a failed export itself
 	if ctx.Value(noExport{}) == nil && l.export.Enabled(ctx, r.Level) {
-		exported := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+		message, attrs := l.policy.Message(ctx, r.Message)
+		exported := slog.NewRecord(r.Time, r.Level, message, r.PC)
 		r.Attrs(func(a slog.Attr) bool {
-			exported.AddAttrs(readable(a))
+			attrs = append(attrs, a)
 			return true
 		})
+		for _, a := range l.policy.LogAttrs(l.groups, attrs) {
+			exported.AddAttrs(readable(a))
+		}
 		exportErr = l.export.Handle(ctx, exported)
 	}
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
@@ -461,13 +460,18 @@ const requestID = "request_id"
 
 func (l logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	named := l.named || slices.ContainsFunc(attrs, func(a slog.Attr) bool { return a.Key == requestID })
-	exported := make([]slog.Attr, len(attrs))
-	for i, a := range attrs {
+	exported := l.policy.LogAttrs(l.groups, attrs)
+	for i, a := range exported {
 		exported[i] = readable(a)
 	}
-	return logHandler{l.Handler.WithAttrs(attrs), l.export.WithAttrs(exported), named}
+	l.Handler, l.export, l.named = l.Handler.WithAttrs(attrs), l.export.WithAttrs(exported), named
+	return l
 }
 
 func (l logHandler) WithGroup(name string) slog.Handler {
-	return logHandler{l.Handler.WithGroup(name), l.export.WithGroup(name), l.named}
+	if name == "" {
+		return l
+	}
+	l.Handler, l.export, l.groups = l.Handler.WithGroup(name), l.export.WithGroup(name), l.groups+name+"."
+	return l
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -20,6 +22,7 @@ import (
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/jobqueue"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/postgres"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/postgres/postgrestest"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 type noteArgs struct {
@@ -652,5 +655,74 @@ func TestStats(t *testing.T) {
 	all, err := w.Stats(t.Context())
 	if err != nil || len(all) != 2 || all[0].Module != "m" || all[1].Module != "n" {
 		t.Errorf("Watched.Stats = %+v, %v; want m's kind, then n's", all, err)
+	}
+}
+
+type panicArgs struct{}
+
+func (panicArgs) Kind() string { return "m.Panics" }
+
+type panicWorker struct {
+	river.WorkerDefaults[panicArgs]
+}
+
+func (panicWorker) Work(ctx context.Context, job *river.Job[panicArgs]) error {
+	return jobqueue.Work(ctx, job.JobRow, func(context.Context) error { panic("boom for Sara Al Harbi") })
+}
+
+func (panicWorker) NextRetry(*river.Job[panicArgs]) time.Time { return time.Now().Add(time.Hour) }
+
+// recorded keeps each record as the service logs it, and as it leaves the
+// region.
+type recorded struct{ own, sent slog.Handler }
+
+func (h recorded) Enabled(context.Context, slog.Level) bool { return true }
+func (h recorded) WithGroup(string) slog.Handler            { return h }
+func (h recorded) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h recorded) Handle(ctx context.Context, r slog.Record) error {
+	message, attrs := redact.Policy{}.Message(ctx, r.Message)
+	r.Attrs(func(a slog.Attr) bool { attrs = append(attrs, a); return true })
+	sent := slog.NewRecord(r.Time, r.Level, message, r.PC)
+	sent.AddAttrs(redact.Policy{}.LogAttrs("", attrs)...)
+	return errors.Join(h.own.Handle(ctx, r), h.sent.Handle(ctx, sent))
+}
+
+// lines is a buffer several goroutines log to.
+type lines struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lines) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *lines) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// TestAJobsPanicIsLoggedOnce: a job that panics is logged at ERROR with what
+// it panicked with and its stack, once, and only the kind of value leaves
+// the region.
+func TestAJobsPanicIsLoggedOnce(t *testing.T) {
+	db := postgrestest.New(t, "m", fstest.MapFS{})
+	var own, sent lines
+	logger := slog.New(recorded{slog.NewJSONHandler(&own, nil), slog.NewJSONHandler(&sent, nil)})
+	q := jobqueue.New(db, logger, 50*time.Millisecond)
+	jobqueue.Add(q, panicWorker{})
+	if err := q.Insert(t.Context(), panicArgs{}, false); err != nil {
+		t.Fatal(err)
+	}
+	run(t, q)
+	for deadline := time.Now().Add(15 * time.Second); !strings.Contains(own.String(), "panic"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no panic logged: %s", own.String())
+		}
+	}
+	if s := own.String(); !strings.Contains(s, "boom for Sara Al Harbi") || strings.Count(s, "Sara") != 1 {
+		t.Errorf("the service logged:\n%s", s)
+	}
+	for _, want := range []string{`"level":"ERROR"`, `"msg":"job panicked"`, `"job":"m.Panics"`, `"panic_type":"string"`, "panicWorker"} {
+		if !strings.Contains(sent.String(), want) {
+			t.Errorf("what is sent lacks %s:\n%s", want, sent.String())
+		}
+	}
+	if strings.Contains(sent.String(), "Sara") {
+		t.Errorf("what is sent holds what the job panicked with:\n%s", sent.String())
 	}
 }

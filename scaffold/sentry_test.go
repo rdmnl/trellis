@@ -60,7 +60,7 @@ func TestSentry(t *testing.T) {
 	}
 	env, err := p.envFile()
 	must(err)
-	for _, v := range []string{"# SENTRY_DSN=", "# SENTRY_ENVIRONMENT=", "# SENTRY_RELEASE="} {
+	for _, v := range []string{"# SENTRY_DSN=", "# SENTRY_ENVIRONMENT=", "# SENTRY_RELEASE=", "# SENTRY_IN_REGION=", "# TELEMETRY_IN_REGION="} {
 		if !strings.Contains(env, v) {
 			t.Errorf("scaffold env lacks %s:\n%s", v, env)
 		}
@@ -111,10 +111,13 @@ func TestSentry(t *testing.T) {
 	mu.Lock()
 	all := strings.Join(sent, "\n---\n")
 	mu.Unlock()
-	for _, want := range []string{"/api/42/envelope/", `"message":"stopped"`, "listen on 256.0.0.1:1", `"environment":"test"`, `"process":"all"`} {
+	for _, want := range []string{"/api/42/envelope/", `"message":"stopped"`, "*net.OpError", `"environment":"test"`, `"process":"all"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("Sentry got no %s; it got:\n%s\nthe service logged:\n%s", want, all, out)
 		}
+	}
+	if strings.Contains(all, "256.0.0.1") || !strings.Contains(out, "listen on 256.0.0.1:1") {
+		t.Errorf("the error's text is to stay in the service's own log:\n%s\nSentry got:\n%s", out, all)
 	}
 
 	// The SDK anywhere but the platform's sentry package is refused.

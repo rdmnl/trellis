@@ -13,6 +13,79 @@ headed by its tag. A section has up to four parts:
 The first release of each module describes what it is and includes, rather
 than what changed.
 
+## scaffold/v0.27.0
+
+**The default changes what existing services send.** The collector and
+Sentry are now taken to be outside the region the service's data stays in,
+and get neither errors' texts nor attributes not known to be safe. The whole
+error is then only in the service's own log, on stderr: **keep those logs, in
+the region.** See [What leaves the
+region](scaffold/README.md#what-leaves-the-region).
+
+### Added
+
+- **`TELEMETRY_IN_REGION` and `SENTRY_IN_REGION`** (`false` by default) say
+  the collector, or the Sentry server, is in the region: it then gets the
+  texts, without credentials, emails or the paths and queries of URLs.
+- **`internal/root/telemetry.go`**, yours, written once by `sync`: `safeKeys`
+  lists the attributes of your own that may leave the region.
+- **`constantNames`**, a generated archtest check: a log message, a span's
+  name and a span event's are constants.
+- **`internal/platform/redact`**, which decides what is sent, for Sentry,
+  traces, logs and metrics alike.
+
+### Fixed
+
+- **What a customer wrote no longer leaves with an error or an attribute.**
+  Sentry got free text, such as a name; the collector got errors, attributes,
+  requests' paths, queries, hosts, clients' addresses and user agents as they
+  were, and a caller's `tracestate`.
+- **A job's panic is reported with its error and stack**, by the platform;
+  River's report of it had neither.
+
+### Changed
+
+- An error is sent as the types of its chain and safe facts (a code, an
+  SQLSTATE, an HTTP status); on a span, as `exception.chain`, with no
+  `exception.message` and no status description. A span whose handler's panic
+  reached it has `app.panicked`.
+- An attribute whose key is not known to be safe is sent as `[text]`,
+  `[number]`, `[uuid]` or `[time]`, and dropped from metrics.
+- Sentry groups events by message, route, job or event, and types of errors.
+- A path is never sent, in the region either.
+- What the service writes to stderr is as before, but a panic's record also
+  says `panic_type`, and a job's is `job panicked`.
+
+### Migrate by hand
+
+- **Keep stderr's logs in the region**, for as long as you look into errors:
+  nothing else has an error's text now.
+- **Set `TELEMETRY_IN_REGION=true`, or `SENTRY_IN_REGION=true`**, where that
+  destination is in the region (every OTLP endpoint, when signals have one
+  each). Leave them unset otherwise.
+- **Add your keys to `safeKeys`** in the new `internal/root/telemetry.go`, and
+  commit the file: the IDs of things you look for in Sentry or in traces
+  (`order_id`), not of people. The service does not start with a key that
+  never leaves the region.
+- **Fix what `constantNames` reports** in `go test ./internal/archtest`: write
+  the message, or the span's name, as a constant, and what varies as an
+  attribute (`logger.ErrorContext(ctx, "order failed", "order_id", id)`).
+- **Look at your dashboards, alerts and saved searches** for what is no
+  longer sent: errors' texts, `exception.message`, spans' status
+  descriptions, `url.*`, `client.address`, `user_agent.original`,
+  `db.query.text`, a served request's `server.address`, and attributes of
+  your own.
+- **Sentry's issues are grouped anew, once**: each open one comes back as a
+  new one. Rules and assignments tied to the old ones stay with them.
+- **An error of your own adapters** that should say more gets a method
+  `HTTPStatus() int`, `ProblemCode() problem.Code` or
+  `ProblemReason() problem.Reason`.
+- If you took over `internal/root/root_gen.go`, `internal/root/process_gen.go`,
+  `internal/platform/telemetry` or `internal/platform/sentry`, compare them
+  with what the scaffold writes: `telemetry.LogHandler` and `newLogger` now
+  take a `redact.Policy`, and `telemetry.Config` and `sentry.Config` have one.
+- If you have a package `internal/platform/redact`, rename it before `sync`.
+
 ## scaffold/v0.26.2
 
 ### Changed

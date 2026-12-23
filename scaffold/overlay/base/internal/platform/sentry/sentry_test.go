@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/httpjson"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 // transport keeps the events the client sends, in place of Sentry.
@@ -69,8 +71,13 @@ func TestConcurrentRecordsKeepTheirAttributes(t *testing.T) {
 
 func newTest(t *testing.T) (*Reporter, *transport) {
 	t.Helper()
+	return newTestWith(t, redact.Policy{InRegion: true})
+}
+
+func newTestWith(t *testing.T, policy redact.Policy) (*Reporter, *transport) {
+	t.Helper()
 	tr := &transport{}
-	r, err := newReporter(sentrygo.ClientOptions{Dsn: "https://key@sentry.example.com/1", Transport: tr}, "shop", "api")
+	r, err := newReporter(sentrygo.ClientOptions{Dsn: "https://key@sentry.example.com/1", Transport: tr}, policy, "shop", "api")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,44 +166,6 @@ func TestMessageWithoutError(t *testing.T) {
 	}
 }
 
-// TestScrub: what leaves for Sentry keeps no URL path, query or user info,
-// no email and no token, and the rest as it is.
-func TestScrub(t *testing.T) {
-	const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
-	for in, want := range map[string]string{
-		// URLs: scheme, host and port, whatever the scheme, quoted or not.
-		`Get "https://zoom.us/j/123?pwd=secret": EOF`:            `Get "https://zoom.us/[redacted]": EOF`,
-		`Get \"https://zoom.us/j/123?pwd=secret\": EOF`:          `Get \"https://zoom.us/[redacted]\": EOF`,
-		"dial wss://media.example.com:8443/rooms/42#frag failed": "dial wss://media.example.com:8443/[redacted] failed",
-		"ws://10.0.0.7:9000/socket":                              "ws://10.0.0.7:9000/[redacted]",
-		"postgres://app:hunter2@db.internal:5432/shop?sslmode=x": "postgres://db.internal:5432/[redacted]",
-		"https://user@example.com":                               "https://example.com",
-		"see https://example.com/a/b).":                          "see https://example.com/[redacted]).",
-		"POST 'http://[::1]:8080/v1/x?token=abc'":                "POST 'http://[::1]:8080/[redacted]'",
-		"https://api.example.com/ is down":                       "https://api.example.com/ is down",
-		"https://api.example.com: connection refused":            "https://api.example.com: connection refused",
-		// Emails.
-		"no account for Jane.Doe+x@mail.example.co.uk, retried": "no account for [email], retried",
-		"mailto:bob@example.com":                                "mailto:[email]",
-		// Tokens.
-		"Authorization: Bearer abc123.def-456_ghi": "Authorization: Bearer [token]",
-		"invalid token " + jwt:                     "invalid token [token]",
-		"cookie=" + jwt + "; Path=/":               "cookie=[token]; Path=/",
-		// Kept.
-		"load order: not found": "load order: not found",
-		"dial tcp: lookup db.shop.svc.cluster.local: no such host": "dial tcp: lookup db.shop.svc.cluster.local: no such host",
-		"listen tcp 256.0.0.1:1: bind":                             "listen tcp 256.0.0.1:1: bind",
-		"bearer token missing":                                     "bearer token missing",
-		"4bf92f3577b34da6a3ce929d0e0e4736":                         "4bf92f3577b34da6a3ce929d0e0e4736",
-		"0193e0b1-6e2c-7c4a-9f3e-2d1c0b9a8f7e":                     "0193e0b1-6e2c-7c4a-9f3e-2d1c0b9a8f7e",
-		"":                                                         "",
-	} {
-		if got := scrub(in); got != want {
-			t.Errorf("scrub(%q)\n= %q\nwant %q", in, got, want)
-		}
-	}
-}
-
 type meeting struct {
 	Link  string
 	Count int
@@ -204,7 +173,7 @@ type meeting struct {
 
 type status int
 
-// TestReportsAreScrubbed: the message, every exception of a wrapped error's
+// TestReportsAreScrubbed: with the tracker in the region, the message, every exception of a wrapped error's
 // chain and every text in the log context reach Sentry scrubbed; keys,
 // numbers, booleans, durations, the request_id, tags and the trace as they
 // are; and the service logs the record as it was.
@@ -313,7 +282,7 @@ func TestARequestsPathStays(t *testing.T) {
 			if strings.Contains(log, "s3cret") {
 				t.Errorf("the event carries the request's path: %s", log)
 			}
-			if !strings.Contains(log, "route:/invites/{token}") || !strings.Contains(log, "path:/[redacted]") {
+			if !strings.Contains(log, "route:/invites/{token}") || strings.Contains(log, "path:") {
 				t.Errorf("the event does not say which route failed: %s", log)
 			}
 			if !strings.Contains(out.String(), "path=/invites/s3cret") {
@@ -351,5 +320,115 @@ func TestANilErrorIsReported(t *testing.T) {
 				t.Errorf("log context = %v, want the error %q and the other attributes", log, c.want)
 			}
 		})
+	}
+}
+
+type sqlError struct{ message string }
+
+func (e *sqlError) Error() string  { return e.message }
+func (*sqlError) SQLState() string { return "23505" }
+
+// envelopes runs f with a logger reporting to a Sentry server of the test's
+// with policy, and returns what the server was sent and the service logged.
+func envelopes(t *testing.T, policy redact.Policy, f func(*slog.Logger)) (sent, logged string) {
+	t.Helper()
+	var mu sync.Mutex
+	var got strings.Builder
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		got.Write(body)
+	}))
+	defer srv.Close()
+	r, err := New(Config{DSN: strings.Replace(srv.URL, "http://", "http://key@", 1) + "/1", Policy: policy}, "shop", "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	f(slog.New(r.Handler(slog.NewTextHandler(&out, nil))))
+	r.Close(10 * time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	return got.String(), out.String()
+}
+
+// TestNothingOfACustomersLeaves: with the tracker outside the region, no
+// envelope it is sent holds a word of a customer's, in an error, a wrapped
+// or joined one, an attribute, a panic or a library's message, while the
+// service's own log has them all.
+func TestNothingOfACustomersLeaves(t *testing.T) {
+	words := []string{"Sara Al Harbi", "+971501234567", "سارة الحربي", `the "Q3 layoffs" plan`, "sk-example-0123456789abcdef"}
+	work := func(l *slog.Logger) {
+		for _, w := range words {
+			wrapped := fmt.Errorf("save order of %s: %w", w, &sqlError{w})
+			l.With("owner", w).WithGroup("g").Error("order failed", "module", "orders", "error", wrapped, "title", w, "phone", 971501234567,
+				"names", []string{w}, "bytes", []byte(w), "struct", meeting{Link: w}, "reason", w, slog.Group("note", "title", w))
+			l.Error("orders failed", "error", errors.Join(errors.New(w), &sqlError{w}))
+			slog.New(redact.Library(l.Handler(), "net/http")).Error("http: panic serving 10.1.2.3:4: " + w)
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /reports/opened/{token}", func(http.ResponseWriter, *http.Request) { panic("boom for " + w) })
+			mux.HandleFunc("GET /bug/{token}", func(http.ResponseWriter, *http.Request) { panic(fmt.Errorf("boom for %s: %w", w, context.Canceled)) })
+			for _, path := range []string{"/reports/opened/s3cret", "/bug/s3cret?q=s3cret"} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("X-Request-ID", "0501234567")
+				httpjson.Handler(mux, httpjson.Options{Logger: l}).ServeHTTP(httptest.NewRecorder(), req)
+			}
+		}
+	}
+	quoted := func(w string) string { return strings.Trim(fmt.Sprintf("%q", w), `"`) }
+	sent, logged := envelopes(t, redact.Policy{}, work)
+	for _, w := range append(words, "Sara", "layoffs", "971501234567", "0501234567", "s3cret", "10.1.2.3") {
+		if strings.Contains(sent, w) || strings.Contains(sent, quoted(w)) || strings.Contains(sent, strings.Trim(fmt.Sprintf("%+q", w), `"`)) {
+			t.Errorf("Sentry was sent %q", w)
+		}
+		if !strings.Contains(logged, w) && !strings.Contains(logged, quoted(w)) && !strings.Contains(logged, quoted(quoted(w))) {
+			t.Errorf("the service's own log lacks %q", w)
+		}
+	}
+	for _, want := range []string{"order failed", "*fmt.wrapError", "*sentry.sqlError", "SQLSTATE 23505", "net/http log", "request panicked",
+		"/reports/opened/{token}", "context canceled", `"stacktrace"`, `"fingerprint"`, `"g.module":"orders"`} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("Sentry was not sent %q", want)
+		}
+	}
+
+	sent, _ = envelopes(t, redact.Policy{InRegion: true}, work)
+	for _, w := range []string{"sk-example", "s3cret"} {
+		if strings.Contains(sent, w) {
+			t.Errorf("in the region, Sentry was sent %q", w)
+		}
+	}
+	for _, want := range []string{"Sara Al Harbi", "سارة الحربي", "layoffs", "[token]"} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("in the region, Sentry was not sent %q", want)
+		}
+	}
+}
+
+// TestFingerprints: failures of different routes, jobs, events or kinds of
+// error are issues of their own, though their texts are not sent; the same
+// failure of two customers is one.
+func TestFingerprints(t *testing.T) {
+	r, tr := newTestWith(t, redact.Policy{})
+	l := slog.New(r.Handler(slog.DiscardHandler))
+	fail := func(text string) error { return fmt.Errorf("save %s: %w", text, &sqlError{text}) }
+	l.Error("request failed", "route", "/orders", "error", fail("one"))
+	l.Error("request failed", "route", "/orders", "error", fail("other"))
+	l.Error("request failed", "route", "/items", "error", fail("one"))
+	l.Error("request failed", "route", "/orders", "error", context.Canceled)
+	l.Error("job failed", "job", "orders.Send", "error", fail("one"))
+	l.Error("job failed", "job", "orders.Print", "error", fail("one"))
+	l.Error("event handler failed", "event", "orders.OrderPaid", "error", fail("one"))
+	l.Error("stopped")
+	prints := map[string]bool{}
+	for _, e := range tr.sent() {
+		prints[strings.Join(e.Fingerprint, "|")] = true
+	}
+	if len(prints) != 7 {
+		t.Errorf("%d fingerprints, want 7: %v", len(prints), prints)
 	}
 }

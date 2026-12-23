@@ -27,6 +27,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/httpjson"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/telemetry"
 )
 
@@ -139,7 +140,7 @@ func (startHook) ForceFlush(context.Context) error                      { return
 func TestLogHandlerAddsTheTrace(t *testing.T) {
 	record(t)
 	var buf bytes.Buffer
-	logger := slog.New(telemetry.LogHandler(slog.NewTextHandler(&buf, nil))).With("k", "v")
+	logger := slog.New(telemetry.LogHandler(slog.NewTextHandler(&buf, nil), redact.Policy{})).With("k", "v")
 	ctx, span := otel.Tracer("test").Start(context.Background(), "op")
 	defer span.End()
 	logger.InfoContext(ctx, "hello")
@@ -158,7 +159,7 @@ func TestLogHandlerAddsTheTrace(t *testing.T) {
 // one derived from it, says which request, once.
 func TestLogHandlerAddsTheRequest(t *testing.T) {
 	var buf bytes.Buffer
-	logger := slog.New(telemetry.LogHandler(slog.NewTextHandler(&buf, nil)))
+	logger := slog.New(telemetry.LogHandler(slog.NewTextHandler(&buf, nil), redact.Policy{}))
 	h := httpjson.Handler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		ctx := context.WithoutCancel(r.Context())
 		logger.InfoContext(ctx, "plain")
@@ -465,7 +466,7 @@ func attrsOf(r sdklog.Record) map[string]string {
 func TestLogHandlerExportsRecords(t *testing.T) {
 	record(t)
 	var buf bytes.Buffer
-	logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(&buf, nil))).With("process", "worker")
+	logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(&buf, nil), redact.Policy{})).With("process", "worker")
 	e := exportLogs(t)
 	ctx, span := otel.Tracer("test").Start(context.Background(), "op")
 	logger.WithGroup("job").WarnContext(ctx, "slow", "took", 11*time.Second)
@@ -498,7 +499,7 @@ func TestLogHandlerExportsRecords(t *testing.T) {
 func TestLogHandlerExportsNothingByDefault(t *testing.T) {
 	otel.SetLoggerProvider(noop.NewLoggerProvider())
 	var buf bytes.Buffer
-	slog.New(telemetry.LogHandler(slog.NewTextHandler(&buf, nil))).Info("hello")
+	slog.New(telemetry.LogHandler(slog.NewTextHandler(&buf, nil), redact.Policy{})).Info("hello")
 	if !strings.Contains(buf.String(), "msg=hello") {
 		t.Errorf("logged %q", buf.String())
 	}
@@ -515,7 +516,7 @@ func TestSDKErrorsAreNotExported(t *testing.T) {
 	})
 	e := exportLogs(t)
 	var buf bytes.Buffer
-	logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(&buf, nil)))
+	logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(&buf, nil), redact.Policy{}))
 	if _, err := telemetry.Setup(t.Context(), telemetry.Config{ServiceName: "shop"}, logger); err != nil {
 		t.Fatal(err)
 	}
@@ -556,20 +557,23 @@ func TestSetupExportsLogsOverOTLP(t *testing.T) {
 		otel.SetLoggerProvider(noop.NewLoggerProvider())
 	})
 	var buf bytes.Buffer
-	logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(&buf, nil)))
+	logger := slog.New(telemetry.LogHandler(slog.NewJSONHandler(&buf, nil), redact.Policy{}))
 	shutdown, err := telemetry.Setup(t.Context(), telemetry.Config{Export: true, ServiceName: "shop"}, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger.Info("order placed", "order", "o-42")
+	logger.Info("order placed", "order", "o-42", "module", "orders")
 	if err := shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, want := range []string{"order placed", "o-42", "shop"} {
+	for _, want := range []string{"order placed", "orders", "shop"} {
 		if !bytes.Contains(logs, []byte(want)) {
 			t.Errorf("the logs exported (to %v) lack %q", paths, want)
 		}
+	} // The service's own log says what the exported record withholds.
+	if bytes.Contains(logs, []byte("o-42")) || !strings.Contains(buf.String(), "o-42") {
+		t.Errorf("order o-42 is to stay in the service's own log: %s", buf.String())
 	}
 }

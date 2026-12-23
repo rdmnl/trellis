@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/buildinfo"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/env"
 	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/eventbus"
+	"github.com/rdmnl/trellis/scaffold/overlay/base/internal/platform/redact"
 )
 
 // fakeService has one module route, GET /things, background work that
@@ -166,7 +168,7 @@ func TestLogsNameTheProcess(t *testing.T) {
 		{LogText, "process=worker"},
 	} {
 		var b bytes.Buffer
-		newLogger(&b, c.format, slog.LevelInfo, ProcessWorker).Info("hello")
+		newLogger(&b, c.format, slog.LevelInfo, ProcessWorker, redact.Policy{}).Info("hello")
 		if !strings.Contains(b.String(), c.want) {
 			t.Errorf("%s log record %q does not name the process (%s)", c.format, b.String(), c.want)
 		}
@@ -188,7 +190,7 @@ func TestLogFormat(t *testing.T) {
 		env := map[string]string{"LOG_FORMAT": c.format, "LOG_LEVEL": c.level}
 		format, level := logOptionsOf(func(k string) string { return env[k] })
 		var b bytes.Buffer
-		newLogger(&b, format, level, "").Info("hello")
+		newLogger(&b, format, level, "", redact.Policy{}).Info("hello")
 		if !strings.HasPrefix(b.String(), c.want) {
 			t.Errorf("LOG_FORMAT=%q: records are not %s…: %q", c.format, c.want, b.String())
 		}
@@ -202,7 +204,7 @@ func TestLogFormat(t *testing.T) {
 		env := map[string]string{"LOG_LEVEL": c.level}
 		format, level := logOptionsOf(func(k string) string { return env[k] })
 		var b bytes.Buffer
-		logger := newLogger(&b, format, level, "")
+		logger := newLogger(&b, format, level, "", redact.Policy{})
 		logger.Debug("d")
 		logger.Info("i")
 		logger.Warn("w")
@@ -256,7 +258,7 @@ func TestVersion(t *testing.T) {
 func TestLogDurations(t *testing.T) {
 	for format, want := range map[LogFormat]string{LogJSON: `"retry_in":"11s"`, LogText: "retry_in=11s"} {
 		var b bytes.Buffer
-		newLogger(&b, format, slog.LevelInfo, "").Info("retrying", "retry_in", 11*time.Second)
+		newLogger(&b, format, slog.LevelInfo, "", redact.Policy{}).Info("retrying", "retry_in", 11*time.Second)
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("LOG_FORMAT=%s: %q, want %s", format, b.String(), want)
 		}
@@ -269,7 +271,7 @@ func TestDefaultLogger(t *testing.T) {
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	var b bytes.Buffer
-	useAsDefault(newLogger(&b, LogJSON, slog.LevelInfo, ProcessAll))
+	useAsDefault(newLogger(&b, LogJSON, slog.LevelInfo, ProcessAll, redact.Policy{}))
 	log.Print("traces export: no such host")
 	if got := b.String(); !strings.HasPrefix(got, `{"time":`) || !strings.Contains(got, `"msg":"traces export: no such host","process":"all"`) {
 		t.Errorf("a log.Print was written as %q", got)
@@ -291,4 +293,34 @@ func TestKeptSignatures(*testing.T) {
 		_ func(testing.TB, ...Variable) Config,
 	) {
 	}(LoadConfig, NewHandler, Run, runOn, runCommand, loadModuleSettings, buildModules, ConfigForTest)
+}
+
+// policed hands each record's message on as it leaves the region.
+type policed struct {
+	slog.Handler
+	sent *bytes.Buffer
+}
+
+func (h policed) Handle(ctx context.Context, r slog.Record) error {
+	message, _ := redact.Policy{}.Message(ctx, r.Message)
+	h.sent.WriteString(message + "\n")
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestServerErrorsStay: what net/http's server logs, a client's address and
+// what a handler panicked with, stays in the service's own log.
+func TestServerErrorsStay(t *testing.T) {
+	var own, sent bytes.Buffer
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom for Sara Al Harbi") }))
+	logErrors(srv.Config, slog.New(policed{slog.NewTextHandler(&own, nil), &sent}))
+	srv.Start()
+	resp, err := srv.Client().Get(srv.URL)
+	if err == nil {
+		resp.Body.Close()
+		t.Error("the panic was answered")
+	}
+	srv.Close()
+	if !strings.Contains(own.String(), "Sara Al Harbi") || sent.String() != "net/http log\n" {
+		t.Errorf("logged:\n%s\nsent:\n%s", own.String(), sent.String())
+	}
 }
